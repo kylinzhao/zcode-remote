@@ -1,5 +1,6 @@
 package dev.zcode.remote
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -35,7 +36,7 @@ class NtfyCryptoTest {
     @Test
     fun open_python_envelope() {
         val plain = NtfyCrypto.openEnvelope(KEY_B64, TOPIC, PYTHON_ENVELOPE)
-        assertEquals(PLAINTEXT.toString(), plain?.toString())
+        assertArrayEquals(PLAINTEXT, plain)
         assertEquals("MacBook-Pro · demo", NtfyCrypto.decodePayload(plain!!)?.title)
     }
 
@@ -43,7 +44,7 @@ class NtfyCryptoTest {
     fun roundtrip_random_nonce() {
         val envelope = NtfyCrypto.sealEnvelope(KEY_B64, TOPIC, PLAINTEXT)!!
         assertTrue(envelope.startsWith("zce1:"))
-        assertEquals(PLAINTEXT.toString(), NtfyCrypto.openEnvelope(KEY_B64, TOPIC, envelope)!!.toString())
+        assertArrayEquals(PLAINTEXT, NtfyCrypto.openEnvelope(KEY_B64, TOPIC, envelope))
     }
 
     @Test

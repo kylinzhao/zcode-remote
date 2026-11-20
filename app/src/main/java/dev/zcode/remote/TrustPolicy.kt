@@ -1,6 +1,6 @@
 package dev.zcode.remote
 
-import android.net.Uri
+import java.net.URI
 import java.util.Locale
 
 /**
@@ -14,6 +14,9 @@ import java.util.Locale
  *     其余转系统浏览器；明文 http 一律拒绝。
  * Manifest 里的 VIEW intent-filter 只约束隐式 intent，显式 intent/ACTION_SEND/扫码
  * 都能绕过——域名校验必须做在代码里（本文件），不能依赖 intent-filter。
+ *
+ * 解析用 java.net.URI（纯 JDK）：Android 全支持，且 JVM 单测跑的是真实现
+ * （android.net.Uri 在单测里是返回默认值的桩，不可测）。
  */
 object TrustPolicy {
     const val OFFICIAL_HOST = "zcode.z.ai"
@@ -21,28 +24,29 @@ object TrustPolicy {
     /** 已知登录/资产域（可注册域）：仅用于主框架导航放行；注入与 bridge 不在此域生效。 */
     private val NAV_BASE_DOMAINS = listOf("z.ai", "bigmodel.cn")
 
+    private fun parse(url: String): URI? =
+        runCatching { URI(url.trim()) }.getOrNull()
+
     /** 小写化 + 去结尾点号的 host；解析失败或为空返回 null。 */
     fun normalizeHost(url: String): String? =
-        runCatching {
-            Uri.parse(url).host?.lowercase(Locale.ROOT)?.trimEnd('.')
-        }.getOrNull()?.takeIf { it.isNotEmpty() }
+        parse(url)?.host?.lowercase(Locale.ROOT)?.trimEnd('.')?.takeIf { it.isNotEmpty() }
 
     /** 官方远程链接：host 精确等于 zcode.z.ai（防子域/同形字/端口/userinfo 绕过）。 */
     fun isOfficial(url: String): Boolean {
-        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-        if (!uri.scheme.equals("https", ignoreCase = true)) return false
-        val host = uri.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return false
-        if (host != OFFICIAL_HOST) return false
-        if (uri.port != -1 && uri.port != 443) return false
-        if (!uri.userInfo.isNullOrEmpty()) return false
-        val path = uri.path ?: return false
-        return path.startsWith("/remote")
+        val u = parse(url) ?: return false
+        if (!u.scheme.equals("https", ignoreCase = true)) return false
+        if (!u.userInfo.isNullOrEmpty()) return false
+        if (u.port != -1 && u.port != 443) return false
+        val path = u.path ?: return false
+        if (!path.startsWith("/remote")) return false
+        val host = u.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return false
+        return host == OFFICIAL_HOST
     }
 
     /** 主框架导航是否可留在 WebView：实例同 host，或同属已知可注册域（登录跳转）。 */
     fun isAllowedNavigation(url: String, instanceUrl: String): Boolean {
-        val scheme = runCatching { Uri.parse(url).scheme }.getOrNull() ?: return false
-        if (!scheme.equals("https", ignoreCase = true)) return false
+        val u = parse(url) ?: return false
+        if (!u.scheme.equals("https", ignoreCase = true)) return false
         val host = normalizeHost(url) ?: return false
         if (host == normalizeHost(instanceUrl)) return true
         return NAV_BASE_DOMAINS.any { d -> host == d || host.endsWith(".$d") }
