@@ -225,6 +225,10 @@ def html_page(payload: dict, accounts: list[dict]) -> str:
 {lib_block}
 <script>
 const texts = {json.dumps(chunks, ensure_ascii=False)};
+// 库默认按单字节编码，中文名会被搅成乱码——切到 UTF-8 编码（库内建支持）
+if (qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs['UTF-8']) {{
+  qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+}}
 texts.forEach((t, i) => {{
   try {{
     const qr = qrcode(0, 'M'); qr.addData(t); qr.make();
