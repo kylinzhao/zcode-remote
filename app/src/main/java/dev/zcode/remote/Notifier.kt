@@ -10,8 +10,10 @@ import android.content.Intent
 /**
  * 任务结束提醒：一条通知 = 桌面图标红点（系统按通知渲染角标）+ 通知中心条目。
  * 每个实例一条，用实例 id 的 hash 作通知 id，用户打开该实例时撤下。
- * ntfy 通道带推送文案（端·项目 + 任务摘要）时透传；注入检测通道没有内容，用本地默认文案。
- * interrupted=注入检测判定「执行中连接断开」，本地默认文案换成中断样式（无推送内容可透传）。
+ * 已认证推送（端到端加密通道验签通过）透传 hook 文案；注入检测通道与旧版明文 ntfy
+ * 通道一律用本地固定文案——明文通道内容不可信（知道 topic 就能伪造任意文案钓鱼），
+ * 不透传原文，并以「未加密」提示引导用户重新生成主题升级加密通道。
+ * interrupted=注入检测判定「执行中连接断开」，本地默认文案换成中断样式。
  */
 object Notifier {
     private const val CHANNEL_ID = "task_done"
@@ -20,8 +22,7 @@ object Notifier {
         context: Context,
         instanceId: String,
         instanceName: String,
-        pushTitle: String? = null,
-        pushText: String? = null,
+        push: NtfyCrypto.PushContent? = null,
         interrupted: Boolean = false
     ) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -40,16 +41,34 @@ object Notifier {
             WebActivity.intent(context, instanceId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val title = pushTitle?.takeIf { it.isNotBlank() }
-            ?: context.getString(if (interrupted) R.string.notif_title_interrupted else R.string.notif_title)
-        val text = pushText?.takeIf { it.isNotBlank() }
-            ?: context.getString(
-                if (interrupted) R.string.notif_text_interrupted else R.string.notif_text,
+        val trusted = push != null && push.authenticated
+        val title: String
+        val text: String
+        if (trusted) {
+            val pushTitle = NtfyCrypto.sanitizeCopy(push!!.title, 120)
+            val pushText = NtfyCrypto.sanitizeCopy(push.message, 200)
+            title = pushTitle.ifBlank { instanceName }
+            text = buildString {
+                if (push.failed) append("❌ ")
+                append(pushText.ifBlank {
+                    context.getString(
+                        R.string.notif_text, instanceName
+                    )
+                })
+            }
+        } else {
+            title = context.getString(
+                if (interrupted) R.string.notif_title_interrupted else R.string.notif_title
+            )
+            text = context.getString(
+                if (interrupted) R.string.notif_text_interrupted else R.string.notif_text_unencrypted,
                 instanceName
             )
+        }
         val notification = Notification.Builder(context, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setSmallIcon(R.drawable.ic_computer)
             .setContentIntent(pi)
             .setAutoCancel(true)

@@ -43,19 +43,20 @@
 
     <string name="field_topic">任务结束提醒（ntfy 主题）</string>
     <string name="field_topic_hint">留空 = 不启用</string>
-    <string name="field_topic_helper">生成主题 → 复制安装命令 → 在这台电脑的终端运行一次（需重启电脑端 ZCode 生效）。锁屏/进程被杀也能收到推送。</string>
+    <string name="field_topic_helper">生成主题（自动附带端到端加密密钥）→ 复制安装命令 → 在这台电脑的终端运行一次（需重启电脑端 ZCode 生效）。锁屏/进程被杀也能收到；旧版未加密主题只显示固定提醒文案，建议重新生成升级。</string>
     <string name="btn_gen_topic">生成</string>
     <string name="btn_copy_install">复制电脑端安装命令</string>
     <string name="topic_invalid">主题只允许字母、数字、- 和 _（1-64 位）</string>
+    <string name="topic_duplicate">该主题已被其他实例使用</string>
     <string name="topic_needed">先填写或生成主题，再复制安装命令</string>
-    <string name="install_copied">安装命令已复制：粘贴到这台电脑的终端运行</string>
+    <string name="install_copied">安装命令已复制（含加密密钥，请当作密码保管）：粘贴到这台电脑的终端运行</string>
     <string name="listen_channel">任务提醒监听</string>
     <string name="listen_channel_desc">保持与 ntfy 的连接以接收任务结束推送</string>
     <string name="listen_notif_title">ZCode Remote 正在监听任务提醒</string>
     <string name="listen_notif_text">点此可随时关闭通知（不影响监听）</string>
 
     <string name="delete_confirm_title">删除实例</string>
-    <string name="delete_confirm_msg">确定删除「%1$s」吗？仅删除手机上的入口，不影响电脑端。</string>
+    <string name="delete_confirm_msg">确定删除「%1$s」吗？仅删除手机上的入口，不影响电脑端。若配置了 ntfy 推送：公共服无法吊销主题（消息约 12 小时过期），介意可在电脑端卸载插件。</string>
 
     <string name="copied">已复制链接</string>
     <string name="invalid_url">网址无效：需要 https:// 开头的完整链接</string>
@@ -78,8 +79,18 @@
     <string name="notif_channel_desc">电脑端 ZCode 任务结束提醒</string>
     <string name="notif_title">ZCode 任务已结束</string>
     <string name="notif_text">「%1$s」的任务执行完毕，点击查看</string>
+    <string name="notif_text_unencrypted">「%1$s」任务已结束（未加密推送，编辑实例重新生成主题可升级加密）</string>
     <string name="notif_title_interrupted">ZCode 任务异常中断</string>
     <string name="notif_text_interrupted">「%1$s」执行中与电脑的连接断开，任务状态请打开确认</string>
+    <!-- 域名信任 -->
+    <string name="edit_unofficial_warning">⚠ 该网址不是 ZCode 官方域名（zcode.z.ai）。仿冒页面可能借「ZCode 登录」窃取凭据，请核对域名。</string>
+    <string name="confirm_unofficial_title">添加非官方域名？</string>
+    <string name="confirm_unofficial_msg">「%1$s」不是 ZCode 官方域名（zcode.z.ai）。该页面可能仿冒 ZCode 登录页窃取凭据，仅在你确认域名可信时继续。</string>
+    <string name="confirm_unofficial_ok">仍要添加</string>
+    <string name="web_unofficial_banner">非官方域名 · 警惕仿冒登录页</string>
+    <string name="nav_external_title">打开外部链接？</string>
+    <string name="nav_external_msg">该链接不属于此实例的域名：\n%1$s\n\n要在浏览器中打开吗？</string>
+    <string name="nav_external_ok">在浏览器打开</string>
     <!-- 账号额度 -->
     <string name="quota_title">账号额度</string>
     <string name="quota_refresh_all">全部刷新</string>

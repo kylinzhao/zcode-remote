@@ -113,6 +113,21 @@ class MainActivity : Activity() {
             Toast.makeText(this, getString(R.string.invalid_url), Toast.LENGTH_LONG).show()
             return true
         }
+        // 外部塞进来的链接（显式 intent 可绕过 Manifest 的 host filter）：
+        // 非官方域必须显式确认才进入添加流程
+        if (!TrustPolicy.isOfficial(url)) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.confirm_unofficial_title)
+                .setMessage(
+                    getString(R.string.confirm_unofficial_msg, TrustPolicy.normalizeHost(url) ?: url)
+                )
+                .setPositiveButton(R.string.confirm_unofficial_ok) { _, _ ->
+                    openEdit(url, Urls.suggestName(url))
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+            return true
+        }
         openEdit(url, Urls.suggestName(url))
         return true
     }

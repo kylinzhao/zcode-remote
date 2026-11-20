@@ -61,6 +61,8 @@ private struct WebViewContainer: View {
     @State private var loading = false
     @State private var errorText: String?
     @State private var reloadToken = 0
+    /// 白名单外的主框架 https 导航被拦截后弹出的提示条
+    @State private var externalLink: URL?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -79,9 +81,15 @@ private struct WebViewContainer: View {
                         onError: { message in
                             errorText = message
                             loading = false
+                        },
+                        onExternalLink: { url in
+                            externalLink = url
                         })
                 if let errorText {
                     errorView(errorText)
+                }
+                if let externalLink {
+                    externalLinkView(externalLink)
                 }
             }
         }
@@ -135,6 +143,28 @@ private struct WebViewContainer: View {
         URL(string: instance.url)?.host() ?? ""
     }
 
+    /// 拦截到的白名单外链接：用户确认后才离开 App（防页面自动跳转把会话带出去）。
+    @ViewBuilder
+    private func externalLinkView(_ url: URL) -> some View {
+        VStack(spacing: 10) {
+            Text("外部链接已拦截：\(url.host() ?? url.absoluteString)")
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 12) {
+                Button("在浏览器打开") {
+                    NSWorkspace.shared.open(url)
+                    externalLink = nil
+                }
+                .buttonStyle(.borderedProminent)
+                Button("忽略") { externalLink = nil }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: 420)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+    }
+
     @ViewBuilder
     private func errorView(_ message: String) -> some View {
         VStack(spacing: 12) {
@@ -165,6 +195,7 @@ private struct WebView: NSViewRepresentable {
     let reloadToken: Int
     let onProgress: (Double) -> Void
     let onError: (String) -> Void
+    let onExternalLink: (URL) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -211,56 +242,69 @@ private struct WebView: NSViewRepresentable {
         nsView.configuration.userContentController.removeAllScriptMessageHandlers()
     }
 
-    @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        var parent: WebView
-        var progressObservation: NSKeyValueObservation?
-        var lastReloadToken = 0
+        @MainActor
+        final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+            var parent: WebView
+            var progressObservation: NSKeyValueObservation?
+            var lastReloadToken = 0
 
-        init(parent: WebView) {
-            self.parent = parent
-        }
+            init(parent: WebView) {
+                self.parent = parent
+            }
 
-        /// 检测脚本上报
-        func userContentController(_ userContentController: WKUserContentController,
-                                   didReceive message: WKScriptMessage) {
-            switch message.name {
-            case TaskDetector.messageHandlerName:
-                // payload: {"watchedMs":N}=正常结束；{"interrupted":true}=执行中断连
-                var interrupted = false
-                if let data = (message.body as? String)?.data(using: .utf8),
-                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    interrupted = obj["interrupted"] as? Bool ?? false
+            /// 检测脚本上报。注入脚本在所有主框架页面都会执行（WKUserScript 是静态配置），
+            /// 因此这里按域校验：只有实例自己域的页面才允许触发，其他页面的调用一律忽略。
+            func userContentController(_ userContentController: WKUserContentController,
+                                       didReceive message: WKScriptMessage) {
+                let pageHost = message.frameInfo.securityOrigin.host.lowercased()
+                guard pageHost == Urls.normalizeHost(parent.instance.url) else { return }
+                switch message.name {
+                case TaskDetector.messageHandlerName:
+                    // payload: {"watchedMs":N}=正常结束；{interrupted:true}=执行中断连
+                    var interrupted = false
+                    if let data = (message.body as? String)?.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        interrupted = obj["interrupted"] as? Bool ?? false
+                    }
+                    TaskDone.handleFinished(instanceID: parent.instance.id, interrupted: interrupted)
+                case TaskDetector.pullGateHandlerName:
+                    // 下拉刷新探测上报：mac 无 refreshControl 可摘，收到即丢弃。
+                    // handler 本身保留——脚本探测段按契约逐字节不动，桥协议保持完整。
+                    break
+                default:
+                    break
                 }
-                TaskDone.handleFinished(instanceID: parent.instance.id, interrupted: interrupted)
-            case TaskDetector.pullGateHandlerName:
-                // 下拉刷新探测上报：mac 无 refreshControl 可摘，收到即丢弃。
-                // handler 本身保留——脚本探测段按契约逐字节不动，桥协议保持完整。
-                break
-            default:
-                break
             }
-        }
 
-        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard let url = navigationAction.request.url else {
-                decisionHandler(.cancel)
-                return
+            func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                guard let url = navigationAction.request.url else {
+                    decisionHandler(.cancel)
+                    return
+                }
+                let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+                switch url.scheme?.lowercased() {
+                case "https":
+                    if isMainFrame && !Urls.isAllowedNavigation(url.absoluteString,
+                                                                instanceURL: parent.instance.url) {
+                        // 白名单外的主框架导航不留在 WebView（保持会话域隔离），确认后转系统浏览器
+                        parent.onExternalLink(url)
+                        decisionHandler(.cancel)
+                    } else {
+                        decisionHandler(.allow)
+                    }
+                case "http":
+                    if isMainFrame {
+                        parent.onError("明文 http 链接已被阻止（安全策略）。")
+                    }
+                    decisionHandler(.cancel)
+                case "mailto", "tel", "sms", "geo", "intent":
+                    NSWorkspace.shared.open(url)
+                    decisionHandler(.cancel)
+                default:
+                    decisionHandler(.cancel)
+                }
             }
-            switch url.scheme?.lowercased() {
-            case "https":
-                decisionHandler(.allow)
-            case "http":
-                parent.onError("明文 http 链接已被阻止（安全策略）。")
-                decisionHandler(.cancel)
-            case "mailto", "tel", "sms", "geo", "intent":
-                NSWorkspace.shared.open(url)
-                decisionHandler(.cancel)
-            default:
-                decisionHandler(.cancel)
-            }
-        }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?,
                      withError error: Error) {

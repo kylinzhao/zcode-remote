@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API ≤30 全量备份排除：应用数据含凭据（实例绑定 URL、ntfy 密钥、额度 API Key/JWT），
+     一律不进 adb backup / 本地备份。allowBackup=false 已全局关闭，此文件是双保险，
+     防止未来有人把 allowBackup 重新打开而凭据悄悄回到备份链路。 -->
+<full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>

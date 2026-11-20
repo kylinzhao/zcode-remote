@@ -2,6 +2,7 @@ package dev.zcode.remote
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -37,6 +38,8 @@ class WebActivity : Activity() {
     private lateinit var web: WebView
     private var instance: Instance? = null
     private var resumed = false
+    /** 当前主框架页面是否为实例自己的域：注入脚本与 bridge 只在此为 true 时生效。 */
+    private var trustedPage = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -157,6 +160,9 @@ class WebActivity : Activity() {
         val instance = this.instance ?: return
         binding.tvTitle.text = instance.name
         binding.tvHost.text = runCatching { Uri.parse(instance.url).host }.getOrNull().orEmpty()
+        // 非官方域常驻警示条：仿冒站拿不到注入脚本，但用户输入凭据前仍需口头提醒
+        binding.tvBanner.visibility =
+            if (TrustPolicy.isOfficial(instance.url)) View.GONE else View.VISIBLE
         if (instance.keepScreenOn) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -199,26 +205,42 @@ class WebActivity : Activity() {
 
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                // 页面脚本执行前注入检测器（包一层 WebSocket 统计流量）
-                view.evaluateJavascript(DetectorJs.source, null)
+                // 页面脚本执行前注入检测器（包一层 WebSocket 统计流量）。
+                // 只注入实例自己的域：仿冒站/第三方页拿不到检测脚本与 bridge。
+                trustedPage = instance?.let { TrustPolicy.isAllowedInjection(url, it.url) } ?: false
+                if (trustedPage) {
+                    view.evaluateJavascript(DetectorJs.source, null)
+                }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 binding.pull.setRefreshing(false)
+                trustedPage = instance?.let { TrustPolicy.isAllowedInjection(url, it.url) } ?: false
                 // 兜底：脚本内幂等，重复注入无害
-                view.evaluateJavascript(DetectorJs.source, null)
+                if (trustedPage) {
+                    view.evaluateJavascript(DetectorJs.source, null)
+                }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val scheme = request.url.scheme?.lowercase()
+                if (!request.isForMainFrame) {
+                    return scheme == "http"  // 子框架同样拒绝明文资源
+                }
+                val url = request.url.toString()
                 return when (scheme) {
-                    "https" -> false // 站内继续用 WebView 加载（保持会话）
+                    "https" ->
+                        if (TrustPolicy.isAllowedNavigation(url, instance?.url ?: "")) {
+                            false // 站内/同注册域继续用 WebView 加载（保持会话）
+                        } else {
+                            confirmOpenExternal(url); true
+                        }
                     "http" -> {
                         Toast.makeText(this@WebActivity, R.string.toast_not_supported, Toast.LENGTH_SHORT).show()
                         true
                     }
                     "mailto", "tel", "sms", "geo", "intent" -> {
-                        openExternally(request.url.toString())
+                        openExternally(url)
                         true
                     }
                     else -> true
@@ -262,10 +284,11 @@ class WebActivity : Activity() {
         }
     }
 
-    /** 供注入脚本回调：任务结束提醒 + 下拉刷新防误触探测。 */
+    /** 供注入脚本回调：任务结束提醒 + 下拉刷新防误触探测。仅实例域页面可触发。 */
     private inner class TaskBridge {
         @JavascriptInterface
         fun onTaskFinished(payload: String) {
+            if (!trustedPage) return  // 非实例域调用一律忽略（防仿冒页伪造本地提醒）
             val target = instance ?: return
             if (resumed) return // 双保险：页面认为不可见但本页其实在前台
             // payload: {"watchedMs":N}=正常结束；{"interrupted":true}=执行中断连，任务状态未知
@@ -281,8 +304,20 @@ class WebActivity : Activity() {
         /** touchstart 探测：触点是否落在可上滚的内层滚动容器（见 DetectorJs / PullRefreshLayout）。 */
         @JavascriptInterface
         fun onPullGate(blocked: Boolean) {
+            if (!trustedPage) return
             runOnUiThread { binding.pull.onInnerScrollProbe(blocked) }
         }
+    }
+
+    /** 白名单外的 https 主框架导航：不留在 WebView，弹确认后转系统浏览器。 */
+    private fun confirmOpenExternal(url: String) {
+        val host = runCatching { Uri.parse(url).host }.getOrNull() ?: url
+        AlertDialog.Builder(this)
+            .setTitle(R.string.nav_external_title)
+            .setMessage(getString(R.string.nav_external_msg, host))
+            .setPositiveButton(R.string.nav_external_ok) { _, _ -> openExternally(url) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun showError(message: String) {

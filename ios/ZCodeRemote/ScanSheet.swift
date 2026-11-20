@@ -15,6 +15,10 @@ struct ScanSheet: View {
     @State private var cameraGranted = false
     @State private var scannerAvailable = DataScannerViewController.isAvailable
     @State private var settled = false
+    /// 非官方域保存确认
+    @State private var confirmingUnofficial = false
+    @State private var unofficialHost = ""
+    @State private var pendingURL: String?
 
     var body: some View {
         NavigationStack {
@@ -54,6 +58,17 @@ struct ScanSheet: View {
                     cameraGranted = await requestCameraAccess()
                 }
             }
+            .confirmationDialog("添加非官方域名？", isPresented: $confirmingUnofficial, titleVisibility: .visible) {
+                Button("仍要添加「\(unofficialHost)」", role: .destructive) {
+                    // 扫码与粘贴来源不同：用确认时暂存的 URL，不依赖 urlText
+                    guard let url = pendingURL else { return }
+                    pendingURL = nil
+                    save(url)
+                }
+                Button("取消", role: .cancel) { pendingURL = nil }
+            } message: {
+                Text("「\(unofficialHost)」不是 ZCode 官方域名（\(Urls.officialHost)）。该页面可能仿冒 ZCode 登录页窃取凭据，仅在你确认域名可信时继续。")
+            }
         }
     }
 
@@ -83,6 +98,19 @@ struct ScanSheet: View {
             invalidTip = raw.isEmpty ? nil : "二维码/文本里没有 ZCode 远程链接：\(raw.prefix(24))"
             return
         }
+        // 非官方域：不静默入表，先弹确认（扫码载荷属不可信输入）
+        if !Urls.isOfficial(url) {
+            unofficialHost = Urls.normalizeHost(url) ?? url
+            pendingURL = url
+            confirmingUnofficial = true
+            return
+        }
+        settled = true
+        save(url)
+    }
+
+    /// 确认后落表并导航；确认前不置 settled，用户可换码/换粘贴内容。
+    private func save(_ url: String) {
         settled = true
         let instance: Instance
         if let existing = store.instance(withURL: url) {

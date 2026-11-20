@@ -22,30 +22,35 @@ App 自动识别、保存、连接。电脑端不装任何东西。
 都能收到，电脑端装一个 `task-notify` 插件（ZCode 的 Stop hook，任务结束时推送到手机）。
 
 推送文案 = **「电脑名 · 项目名」+ 任务内容摘要**（取自任务收尾回复的首行，截 100 字），
-一眼知道是哪台电脑、做完的是什么事。
+一眼知道是哪台电脑、做完的是什么事。默认配置下内容**端到端加密**后才发往 ntfy.sh：
+公共服与知道 topic 的第三方只能看到密文和大致时刻，也**无法伪造**能通过手机端校验的
+推送（详见下方隐私条）。
 
 ### 安装（每台电脑一次，约一分钟）
 
-最省事的方式：把 README「通道二」里的 **Agent 安装提示词**整段复制，发给那台电脑上的 ZCode
-（把 `<topic>` 换成手机上生成的主题，忘了换 agent 也会向你要），其余由 agent 代劳。
+最省事的方式：把 README「通道二」里的 **Agent 安装提示词**整段复制，发给那台电脑上的
+ZCode（其余由 agent 代劳；注意安装命令含加密密钥，经聊天转交等于让该会话知晓密钥，
+介意请走下面的手动方式）。
 
 手动方式：
 
-1. **手机**：ZCode Remote → 长按该实例（或编辑）→ 「生成」得到私有 topic →
-   点「复制电脑端安装命令」；
+1. **手机**：ZCode Remote → 长按该实例（或编辑）→ 「生成」得到私有 topic 与配套
+   加密密钥 → 点「复制电脑端安装命令」（含两者，请当作密码保管）；
 2. **电脑**：把命令粘贴进终端，回车。脚本做的事：
-   - 写入插件到 `~/.zcode/cli/plugins/cache/dev-task-notify-local/task-notify/0.1.0/`
+   - 写入插件到 `~/.zcode/cli/plugins/cache/dev-task-notify-local/task-notify/`
      （含 Stop hook，源码见本仓库 `desktop-hook/`）；
-   - 把 topic 写进 `~/.zcode/task-notify.conf`；
+   - 把 topic 与加密密钥写进 `~/.zcode/task-notify.conf`（权限 0600，仅本人可读写）；
    - 在 `~/.zcode/cli/plugins/installed_plugins.json` 注册插件（幂等，重复运行无害）；
 3. **重启电脑端 ZCode 桌面端**——插件在启动时加载，不重启不生效；
 4. **验证**：终端运行
    ```bash
-   python3 ~/.zcode/cli/plugins/cache/dev-task-notify-local/task-notify/0.1.0/hooks/task_notify.py --test
+   python3 ~/.zcode/cli/plugins/cache/dev-task-notify-local/task-notify/hooks/task_notify.py --test
    ```
-   手机应立刻收到「电脑名 · 测试推送」标题的推送。
+   手机应立刻收到「电脑名 · 测试推送」标题的推送（加密通道由手机端解密显示；
+   用 curl 查 ntfy.sh 只能看到密文属正常现象）。
 
-不用手机复制命令也行：克隆本仓库后 `bash desktop-hook/install.sh <你的topic>`。
+不用手机复制命令也行：克隆本仓库后 `bash desktop-hook/install.sh <你的topic> <加密密钥>`
+（密钥留空则退回旧版明文模式，手机端只显示固定提醒文案）。
 
 ### 它改了什么 / 怎么卸载
 
@@ -70,10 +75,12 @@ EOF
 - **装完没反应？** 九成是没重启 ZCode 桌面端。
 - **收到的频率？** hook 默认 60 秒限流（交互式连续短回复只推一条，避免轰炸）；
   环境变量 `ZCODE_TASK_NOTIFY_MIN_GAP=0` 可关闭限流。
-- **隐私？** 推送经公共服务 ntfy.sh 中转（免费、无需注册）。内容为
-  主机名 / 项目目录名 / 任务收尾回复的**首行摘要**（约 100 字，去掉了 markdown 记号）——
-  因此可能含对话内容，介意的话把 hook 里的 `summarize()` 调用去掉即退回「任务执行完毕」。
-  topic 名即收信凭证（不知道 topic 就收不到），请像密码一样保管，勿外传。
+- **隐私？** 推送经公共服务 ntfy.sh 中转（免费、无需注册）。默认配置下内容**端到端
+  加密**：公共服与知道 topic 的第三方只能看到密文和大致时刻，看不到主机名/项目名/
+  摘要，也无法伪造能通过手机端校验的「任务完成」通知（手机端只认带合法认证标签的
+  密文信封，伪造/篡改/明文一律静默丢弃）。保密与防伪造靠的是与 topic 相互独立的
+  加密密钥——topic 和密钥都请像密码一样保管，勿外传。旧版未加密配置仍可用，但手机端
+  不再透传其原文（只显示固定提醒文案），在手机上点「生成」并重装插件即升级加密通道。
 - **公司网络封了 ntfy.sh？** 该通道不可用，但基础功能（走 `zcode.z.ai` 中继）不受影响；
   页面检测通道照常工作。
 - **iOS？** 推送通道未实现（APNs 需付费开发者账号），iPhone 上只有页面检测通道。

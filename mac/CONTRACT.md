@@ -35,6 +35,7 @@ struct Instance: Codable, Identifiable, Equatable, Hashable {
     var lastOpenedAt: Date?
     var unreadDone: Bool?
     var ntfyTopic: String?       // 通道二（ntfy 推送）私有主题，nil=未启用；字段名与 Android 对齐（JSON 互通）
+    var ntfyKey: String?         // 通道二端到端加密密钥（base64url 32 字节），nil=旧版明文通道；Android 对齐
 }
 
 final class InstanceStore: ObservableObject {

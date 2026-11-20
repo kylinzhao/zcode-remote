@@ -17,11 +17,16 @@ struct InstanceEditView: View {
     @State private var desktopMode = true
     // 通道二（ntfy 推送）主题；留空 = 不启用
     @State private var topicText = ""
+    /// 「生成」或换主题后待保存的端到端加密密钥；nil = 沿用现状（旧实例保持明文通道）
+    @State private var pendingKey: String?
     @State private var pushTip: String?
     @State private var pushTipBad = false
     @State private var invalidTip: String?
     @State private var showingRebind = false
     @State private var scannedTip: String?
+    /// 非官方域保存确认
+    @State private var confirmingUnofficial = false
+    @State private var unofficialHost = ""
 
     init(existing: Instance?, suggestedURL: String? = nil, onSaved: ((Instance) -> Void)? = nil) {
         self.existing = existing
@@ -58,6 +63,12 @@ struct InstanceEditView: View {
                             .font(.footnote)
                             .foregroundStyle(.green)
                     }
+                    if !urlText.trimmingCharacters(in: .whitespaces).isEmpty,
+                       !Urls.isOfficial(urlText.trimmingCharacters(in: .whitespaces)) {
+                        Text("⚠ 该网址不是 ZCode 官方域名（\(Urls.officialHost)）。仿冒页面可能借「ZCode 登录」窃取凭据，请核对域名。")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
                 } header: {
                     Text("实例")
                 } footer: {
@@ -73,7 +84,10 @@ struct InstanceEditView: View {
                                 pushTip = nil   // 改了主题就撤掉上一次的提示
                             }
                         Button("生成") {
+                            // 生成 = 新主题 + 新端到端加密密钥；旧 topic 即刻作废（重装 hook 后生效）
+                            pendingKey = Ntfy.randomKey()
                             topicText = Ntfy.randomTopic()
+                            pushTip = nil
                         }
                     }
                     Button {
@@ -94,6 +108,19 @@ struct InstanceEditView: View {
             }
             .frame(minWidth: 480, minHeight: 320)
             .navigationTitle(existing == nil ? "添加实例" : "编辑实例")
+            .alert("添加非官方域名？", isPresented: $confirmingUnofficial) {
+                Button("仍要添加", role: .destructive) {
+                    guard let url = Urls.sanitize(urlText) else { return }
+                    let topic = topicText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let resolvedName = name.trimmingCharacters(in: .whitespaces).isEmpty
+                        ? (Urls.suggestName(url) ?? "ZCode 实例")
+                        : name.trimmingCharacters(in: .whitespaces)
+                    doSave(url, resolvedName, topic, existing?.id ?? UUID())
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("「\(unofficialHost)」不是 ZCode 官方域名（\(Urls.officialHost)）。该页面可能仿冒 ZCode 登录页窃取凭据，仅在你确认域名可信时继续。")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
@@ -113,6 +140,22 @@ struct InstanceEditView: View {
         }
     }
 
+    /// 当前主题对应的生效密钥（保存与复制安装命令共用，一次生成、缓存复用）。
+    private func ensurePendingKey(_ topic: String) -> String? {
+        guard !topic.isEmpty else { return nil }
+        if let pendingKey { return pendingKey }
+        let existing = existing
+        let key: String?
+        if let existing, existing.ntfyTopic == topic {
+            // 主题没动过的老实例：沿用现状（nil = 旧版明文通道，不悄悄换密钥致推送失联）
+            key = existing.ntfyKey
+        } else {
+            key = existing?.ntfyKey ?? Ntfy.randomKey()
+        }
+        pendingKey = key
+        return key
+    }
+
     private func save() {
         guard let url = Urls.sanitize(urlText) else {
             invalidTip = "网址无效：需要 https:// 开头的完整链接"
@@ -124,24 +167,43 @@ struct InstanceEditView: View {
             pushTipBad = true
             return
         }
-        var instance = existing ?? Instance(
-            id: UUID(), name: "", url: url, keepScreenOn: false,
-            desktopMode: true, // 新建恒桌面形态（CONTRACT ⑤）
-            createdAt: Date(), lastOpenedAt: nil)
-        instance.name = name.trimmingCharacters(in: .whitespaces).isEmpty
+        let name = name.trimmingCharacters(in: .whitespaces).isEmpty
             ? (Urls.suggestName(url) ?? "ZCode 实例")
             : name.trimmingCharacters(in: .whitespaces)
+        let id = existing?.id ?? UUID()
+        if !topic.isEmpty,
+           InstanceStore.shared.instances.contains(where: { $0.id != id && $0.ntfyTopic == topic }) {
+            pushTip = "该主题已被其他实例使用"
+            pushTipBad = true
+            return
+        }
+        if !Urls.isOfficial(url) {
+            // 非官方域：不静默保存，显式确认
+            unofficialHost = Urls.normalizeHost(url) ?? url
+            confirmingUnofficial = true
+            return
+        }
+        doSave(url, name, topic, id)
+    }
+
+    private func doSave(_ url: String, _ name: String, _ topic: String, _ id: UUID) {
+        var instance = existing ?? Instance(
+            id: id, name: "", url: url, keepScreenOn: false,
+            desktopMode: true, // 新建恒桌面形态（CONTRACT ⑤）
+            createdAt: Date(), lastOpenedAt: nil)
+        instance.name = name
         instance.url = url
         // 开关已隐藏：把 init 时快照的原值原样写回，保持 iOS 端数据不受编辑影响
         instance.keepScreenOn = keepScreenOn
         instance.desktopMode = desktopMode
         instance.ntfyTopic = topic.isEmpty ? nil : topic
+        instance.ntfyKey = ensurePendingKey(topic)
         let isNew = store.upsert(instance)
         dismiss()
         if isNew { onSaved?(instance) }
     }
 
-    /// 复制电脑端一键安装命令（模板里的 __TOPIC__ 换成本实例主题，Android copyInstallCommand 同构）。
+    /// 复制电脑端一键安装命令（模板里的 __TOPIC__/__KEY__ 换成本实例的值）。
     private func copyInstallCommand() {
         let topic = topicText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !topic.isEmpty else {
@@ -154,12 +216,15 @@ struct InstanceEditView: View {
             pushTipBad = true
             return
         }
+        let key = ensurePendingKey(topic) ?? ""
         // NSPasteboard 是增量模型：不 clearContents 会把内容追加进历史（CONTRACT ③）
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(
-            InstallScript.template.replacingOccurrences(of: "__TOPIC__", with: topic),
+            InstallScript.template
+                .replacingOccurrences(of: "__TOPIC__", with: topic)
+                .replacingOccurrences(of: "__KEY__", with: key),
             forType: .string)
-        pushTip = "安装命令已复制：粘贴到家里电脑的终端运行一次，重启电脑端 ZCode 后生效"
+        pushTip = "安装命令已复制（含加密密钥，请当作密码保管）：粘贴到家里电脑的终端运行一次，重启电脑端 ZCode 后生效"
         pushTipBad = false
     }
 }

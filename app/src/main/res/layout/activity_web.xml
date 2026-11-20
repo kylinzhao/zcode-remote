@@ -56,6 +56,19 @@
             android:src="@drawable/ic_more_vert" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/tv_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/danger_c"
+        android:gravity="center"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="4dp"
+        android:text="@string/web_unofficial_banner"
+        android:textColor="@android:color/white"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
     <ProgressBar
         android:id="@+id/progress"
         style="@android:style/Widget.Material.ProgressBar.Horizontal"

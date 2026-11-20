@@ -56,6 +56,16 @@ class NtfyTest {
         val t = Ntfy.randomTopic()
         assertTrue(t.startsWith("zcode-"))
         assertTrue(Ntfy.isValidTopic(t))
+        // 24 hex = 96 bit（历史 12 hex 已提熵；见 Ntfy.randomTopic 注释）
+        assertEquals(30, t.length)
         assertFalse(t == Ntfy.randomTopic())
+    }
+
+    @Test
+    fun random_key_shape() {
+        val k = Ntfy.randomKey()
+        assertTrue(Ntfy.isValidKey(k))
+        assertFalse(k == Ntfy.randomKey())
+        assertFalse(Ntfy.isValidKey(k + "A"))
     }
 }

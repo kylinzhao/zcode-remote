@@ -122,28 +122,33 @@ WebSocket 的**流量形态**——任务流式执行时收包字节持续高位
 标签换 ❌、正文加 ❌ 前缀，兜底文案「任务执行失败」。识别是启发式的，宁漏勿误报；
 安装后可用 `--test-fail` 预览失败样式推送。
 
-1. 编辑实例 → 点「生成」得到私有 topic（ntfy 的安全模型：不知道 topic 名就收不到）；
+1. 编辑实例 → 点「生成」得到私有 topic 与配套的**端到端加密密钥**（topic 只做路由；
+   内容保密与防伪造靠密钥——知道 topic 的人只能看到密文，也无法伪造能通过校验的推送）；
 2. 电脑端安装（二选一）：
-   - **让电脑端 Agent 代劳（推荐）**：把下面的提示词发给那台电脑上的 ZCode——
-     把 `<topic>` 换成上一步生成的主题（忘了换也没关系，agent 会向你要）：
+   - **手动（推荐，最安全）**：点「复制电脑端安装命令」（含 topic 与加密密钥，请当作
+     密码保管，不要粘贴到聊天/工单等他人可见的地方），到**这台电脑**的终端粘贴运行
+     （脚本幂等，重复运行无害；安装后凭据文件 `~/.zcode/task-notify.conf` 权限为 0600）；
+   - **让电脑端 Agent 代劳**：把下面的提示词发给那台电脑上的 ZCode——注意安装命令
+     含加密密钥，经聊天转交等于让该会话知晓密钥，介意请走上面的手动方式：
 
      ```text
      请帮我在这台电脑上安装 ZCode 的「任务结束推送」插件 task-notify。装好后，我手机上的 ZCode Remote 应用能在任何时刻（包括锁屏）收到任务结束提醒。
 
      步骤：
      1. 获取安装脚本：git clone --depth 1 https://github.com/kylinzhao/zcode-remote /tmp/zcode-remote（目录已存在则 git -C /tmp/zcode-remote pull）；git 不可用时改为下载 https://raw.githubusercontent.com/kylinzhao/zcode-remote/main/desktop-hook/install.sh 保存为 /tmp/install.sh。
-     2. 运行安装：bash /tmp/zcode-remote/desktop-hook/install.sh <topic>（用 /tmp/install.sh 时相应替换路径）。topic 在我手机的 ZCode Remote「编辑实例 → 任务结束提醒」里生成，格式为字母/数字/-/_ 组成；如果我没有提供，先向我要，不要自己编造。
-     3. 验证：安装脚本会打印验证命令。运行 python3 ~/.zcode/cli/plugins/cache/dev-task-notify-local/task-notify/hooks/task_notify.py --test 发送测试推送，再用 curl -sS "https://ntfy.sh/<topic>/json?poll=1" 确认能查到这条消息（查不到就等 60 秒重试一次：hook 有 60 秒限流）。
+     2. 运行安装：bash /tmp/zcode-remote/desktop-hook/install.sh <topic> [加密密钥]（用 /tmp/install.sh 时相应替换路径）。topic 与加密密钥在我手机的 ZCode Remote「编辑实例 → 任务结束提醒」里生成（点「生成」后用「复制电脑端安装命令」可取到两者），topic 为字母/数字/-/_ 组成，密钥为 43 位字母/数字/-/_；如果我没有提供，先向我要，不要自己编造。
+     3. 验证：安装脚本会打印验证命令。运行 python3 ~/.zcode/cli/plugins/cache/dev-task-notify-local/task-notify/hooks/task_notify.py --test 发送测试推送，手机应收到「测试推送」通知（收不到就等 60 秒重试一次：hook 有 60 秒限流）。
      4. 完成后明确告诉我「重启 ZCode 桌面端后生效」。除本插件相关文件外，不要改动 ~/.zcode 下的任何其他文件。
      ```
-   - **手动**：点「复制电脑端安装命令」，到**这台电脑**的终端粘贴运行（脚本幂等，重复运行无害）；
 3. 重启电脑端 ZCode 桌面端，hook 即生效；
 4. 收到推送即点亮红点并提醒。Android 出现常驻的「正在监听」通知（前台服务，耗电极低）；
    macOS 无前台服务概念——App 进程在（含关窗口、锁屏）即自动订阅，退出 App（⌘Q）才停。
 
-推送经 `ntfy.sh` 公共服务中转（免费、无需注册），内容含主机名/项目名/任务收尾摘要——
-介意对话内容过公网的话见 desktop-setup.md 隐私条目（可退回纯「任务执行完毕」文案）；
-hook 默认 60s 限流，过滤交互式连续短回复。
+推送经 `ntfy.sh` 公共服务中转（免费、无需注册）。默认配置下内容**端到端加密**：公共服
+与知道 topic 的第三方只能看到密文和大致时刻，看不到主机名/项目名/摘要，也无法伪造能
+通过手机端校验的「任务完成」通知。旧版未加密配置仍可用，但手机端不再透传其原文（只
+显示固定提醒文案），点「生成」重装插件即升级为加密通道。hook 默认 60s 限流，过滤
+交互式连续短回复。
 插件源码在 `desktop-hook/`。电脑端的完整设置/卸载/常见问题见
 [docs/desktop-setup.md](docs/desktop-setup.md)。iOS 未实现推送通道（APNs 需付费开发者账号），仅支持通道一；
 macOS 版已支持通道二（App 进程常驻即订阅，关窗口/锁屏也能收到，见文末「macOS 版」）。
@@ -151,8 +156,16 @@ macOS 版已支持通道二（App 进程常驻即订阅，关窗口/锁屏也能
 ## 安全设计
 
 - 仅接受 `https://` 实例；证书校验失败一律**阻止加载**（不提供「继续访问」）
+- 实例网址默认仅信任官方域 `zcode.z.ai`；其他域名需显式确认并在界面常驻警示，
+  WebView 主框架导航按域名白名单放行（实例同域 + 已知登录域），检测脚本与
+  native bridge 只在实例自己的域生效
 - 禁用 WebView 文件访问；明文 HTTP 被拒绝
-- 实例数据保存在应用私有 SharedPreferences，不进入日志；随 Android 系统自动备份
+- 凭据（实例绑定 URL、ntfy 主题与加密密钥、额度 API Key/JWT）静态加密保存：
+  Android 用 Keystore AES-256-GCM 且 `allowBackup=false`（密钥不随备份走，换机恢复
+  后密文不可解密，重新扫码即可）；iOS/macOS 用 Keychain 密钥 + CryptoKit 加密文件
+  （密钥 ThisDeviceOnly 不随备份迁移）。旧明文文件首次启动自动迁移后删除
+- ntfy 推送端到端加密（详见「通道二」）：公共服只见密文；信封带认证标签，无法伪造
+- 签名口令不入源码（从 local.properties/环境变量读取）
 
 ## 从源码构建
 
@@ -166,16 +179,22 @@ macOS 版已支持通道二（App 进程常驻即订阅，关窗口/锁屏也能
 零第三方依赖：UI 全部基于 `android.*` 平台控件实现（不引入 AndroidX/Material，
 构建仅需 Kotlin 标准库与 zxing core 纯 Java 解码库），APK 约 880KB。
 
-签名密钥**不入库**：本机若存在 `keystore/release.keystore` 则用其正式签名；
-新克隆的环境自动回退 debug 签名（同样可直接安装）。要发自己的正式版：
+签名密钥与口令均**不入库**：本机存在 `keystore/release.keystore` 且在 `local.properties`
+（或环境变量）配置了口令时用正式签名，否则自动回退 debug 签名（同样可直接安装）。
+要发自己的正式版：
 
 ```bash
 keytool -genkeypair -keystore keystore/release.keystore -alias zcode-remote \
   -keyalg RSA -keysize 2048 -validity 10950
-# 并同步修改 app/build.gradle 中 signingConfigs.release 的口令与 alias
+# 然后在 local.properties 追加（勿提交）：
+#   zcode.release.storePassword=…
+#   zcode.release.keyPassword=…
+#   zcode.release.keyAlias=zcode-remote
+# 也可用环境变量 ZCODE_RELEASE_STORE_PASSWORD / ZCODE_RELEASE_KEY_PASSWORD / ZCODE_RELEASE_KEY_ALIAS
 ```
 
-注意：换签名密钥后需卸载重装（Android 校验签名一致性）。
+注意：换签名密钥后需卸载重装（Android 校验签名一致性）。历史版本源码里内置过
+签名口令，若该 keystore 曾用于对外分发，建议直接生成新 keystore 轮换。
 
 ## 工程结构
 
@@ -202,7 +221,8 @@ SwiftUI 原生实现，功能与 Android 版对齐：
 - **iPad 桌面形态**：iPad 默认以 **PC 形式**加载远程页（macOS Safari UA + desktop content
   mode，页面自动呈现桌面布局），并支持多窗口并排访问两台电脑；
   该能力同时做成每实例开关（"以桌面版网页加载"），iPhone 需要时也可打开；
-- **安全**：仅 https；WKWebView 不提供证书绕过；实例数据存 App 沙盒 JSON；
+- **安全**：仅 https；WKWebView 不提供证书绕过；实例数据存 App 沙盒**加密 JSON**
+  （Keychain 密钥 + AES-GCM，旧明文文件自动迁移删除）；非官方域名需显式确认；
   屏幕常亮开关；断连中文错误页 + 重试。
 
 ### 构建（需要一台装有 Xcode 的 Mac）
@@ -264,15 +284,17 @@ open mac/build/ZCodeRemote.app
 
 公司 Mac 想在**不开着 App 窗口**时也知道家里任务跑完了，配置一次 ntfy 推送：
 
-1. 右键实例 → **编辑** → 「任务结束推送（ntfy）」区 → 点「**生成**」得到私有主题；
-2. 点「**复制电脑端安装命令**」，把命令发到家里电脑（远程会话/聊天工具均可），
-   在那台电脑的终端粘贴运行一次（脚本幂等），随后**重启家里电脑的 ZCode 桌面端**；
+1. 右键实例 → **编辑** → 「任务结束推送（ntfy）」区 → 点「**生成**」得到私有主题与
+   配套加密密钥；
+2. 点「**复制电脑端安装命令**」（含主题与加密密钥，请当作密码保管），把命令发到家里
+   电脑的终端粘贴运行一次（脚本幂等），随后**重启家里电脑的 ZCode 桌面端**；
 3. 此后家里任务结束，推送经 ntfy.sh 中转到本机：实例红点 + 系统通知 + Dock 角标，
    失败带 ❌、中断有专属文案（推送规则与手机版完全一致，见上文「通道二」）。
 
 行为边界：**App 进程在就一直在收**——关掉窗口、锁屏、切到别的应用都不影响（mac 无需
 Android 的前台服务，也绕开了 iOS 的 APNs 付费门槛）；⌘Q 退出 App 后停收，重新打开即恢复。
-正盯着某实例页面时不对该实例重复弹提醒。隐私与手机版同模型：推送经 ntfy.sh 公共服务中转。
+正盯着某实例页面时不对该实例重复弹提醒。隐私与手机版同模型：推送经 ntfy.sh 公共服务
+中转，内容默认端到端加密（公共服只见密文）。
 
 ### 与 iOS 版的功能差异
 
@@ -286,7 +308,9 @@ Android 的前台服务，也绕开了 iOS 的 APNs 付费门槛）；⌘Q 退�
 | 下拉刷新 | 有（UIRefreshControl + 防误触） | 无（页面菜单「刷新」） |
 | 构建 / 分发 | 需 Xcode + xcodegen，免费签名 7 天有效 | **纯 swiftc + ad-hoc 签名**，CLT 即可，本地分发 |
 
-其余与 iOS 版一致：仅接受 `https://`、证书校验失败一律阻止加载；实例与账号数据存本机
-`~/Library/Application Support/ZCodeRemote/` 下 JSON；账号额度页（主页工具栏「📊」）
+其余与 iOS 版一致：仅接受 `https://`、证书校验失败一律阻止加载、非官方域名需显式确认；
+实例与账号数据存本机 `~/Library/Application Support/ZCodeRemote/` 下**加密 JSON**
+（密钥在 Keychain，旧明文文件首次启动自动迁移删除；mac ad-hoc 重编译可能弹一次
+钥匙串访问确认，点「始终允许」即可）；账号额度页（主页工具栏「📊」）
 支持相机扫码（有摄像头时）、粘贴 JSON、二维码截图导入与手动填 Key，
 查询同样由本机直连智谱官方接口、不需要家里电脑在线。

@@ -108,6 +108,8 @@ class TaskListenService : Service() {
         var backoffMs = 2_000L
         while (running) {
             try {
+                // 密钥每次重连时从实例表取：编辑页重新生成后无需重启服务即生效
+                val key = InstanceStore.load(this).firstOrNull { it.id == instanceId }?.ntfyKey
                 val since = System.currentTimeMillis() / 1000
                 val conn = URL("https://ntfy.sh/${Uri.encode(topic)}/json?since=$since")
                     .openConnection() as HttpURLConnection
@@ -119,7 +121,10 @@ class TaskListenService : Service() {
                         for (line in lines) {
                             if (!running) return
                             val event = Ntfy.parse(line) ?: continue
-                            if (event.event == "message") onTaskDone(instanceId, event)
+                            // 只认本 topic 的消息；伪造/篡改/降级在 receive 里被丢弃
+                            if (event.event == "message" && event.topic == topic) {
+                                onTaskDone(instanceId, topic, key, event)
+                            }
                             backoffMs = 2_000L
                         }
                     }
@@ -141,11 +146,13 @@ class TaskListenService : Service() {
         }
     }
 
-    private fun onTaskDone(instanceId: String, event: Ntfy.Event) {
+    private fun onTaskDone(instanceId: String, topic: String, key: String?, event: Ntfy.Event) {
+        // 解密+验签；配置了密钥的实例收到伪造/篡改/明文消息时 content 为 null → 静默丢弃
+        val content = NtfyCrypto.receive(event.message, topic, key) ?: return
         InstanceStore.markDone(this, instanceId)
         val name = InstanceStore.load(this).firstOrNull { it.id == instanceId }?.name ?: return
-        // 电脑端 hook 推来的文案（标题=端·项目，正文=任务摘要）直接透传显示
-        Notifier.post(this, instanceId, name, event.title, event.message)
+        // 已认证推送透传 hook 的文案（标题=端·项目，正文=摘要）；旧版明文通道只给固定文案
+        Notifier.post(this, instanceId, name, content)
     }
 
     companion object {

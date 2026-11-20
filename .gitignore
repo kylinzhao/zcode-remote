@@ -11,3 +11,4 @@ captures/
 screens/
 keystore/
 .video_agent/
+__pycache__/

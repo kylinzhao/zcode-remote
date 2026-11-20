@@ -331,6 +331,15 @@ class ScanActivity : Activity(), TextureView.SurfaceTextureListener {
             return
         }
 
+        // 非官方域不静默入表：扫码载荷属不可信输入，转编辑页核对域名并显式确认
+        if (!TrustPolicy.isOfficial(url)) {
+            startActivity(
+                InstanceEditActivity.createIntent(this, instanceId = null, url = url, name = null)
+            )
+            finish()
+            return
+        }
+
         val existing = InstanceStore.load(this).firstOrNull { it.url == url }
         val instance = existing ?: run {
             val created = Instance(

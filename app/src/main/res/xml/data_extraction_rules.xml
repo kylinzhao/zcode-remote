@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API 31+ 数据抽取规则：云备份/设备传输全部排除。
+     应用数据含凭据（实例绑定 URL、ntfy 密钥、额度 API Key/JWT），且解密密钥在
+     Android Keystore、不随备份迁移——备份密文无法解密，传输/备份没有任何价值，
+     显式排除以避免凭据密文被搬运。allowBackup=false 已全局关闭，此文件是双保险。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>

@@ -19,34 +19,64 @@ data class Instance(
     var lastOpenedAt: Long,
     var unreadDone: Boolean = false,
     var ntfyTopic: String? = null,
+    /** 通道二端到端加密密钥（base64url 32 字节）；与 topic 相互独立——topic 只做路由。 */
+    var ntfyKey: String? = null,
 )
 
 object InstanceStore {
     private const val PREFS = "instances"
-    private const val KEY = "list"
+    /** 当前格式：SecurePrefs 加密信封。 */
+    private const val KEY_ENC = "list_enc"
+    /** 旧版明文 JSON（迁移后删除）。 */
+    private const val KEY_LEGACY = "list"
 
     fun load(context: Context): MutableList<Instance> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-            ?: return mutableListOf()
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                Instance(
-                    id = o.getString("id"),
-                    name = o.getString("name"),
-                    url = o.getString("url"),
-                    keepScreenOn = o.optBoolean("keepScreenOn", false),
-                    createdAt = o.optLong("createdAt", 0L),
-                    lastOpenedAt = o.optLong("lastOpenedAt", 0L),
-                    unreadDone = o.optBoolean("unreadDone", false),
-                    ntfyTopic = o.optString("ntfyTopic").takeIf { it.isNotEmpty() },
-                )
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.getString(KEY_ENC, null)?.let { envelope ->
+            // 信封解密失败（换机恢复后 Keystore 无此密钥等）：按空表处理，等待 save 重写
+            val raw = SecurePrefs.decrypt(envelope) ?: return mutableListOf()
+            return parse(raw)
+        }
+        // 旧版明文一次性迁移：解析 → 加密重写 → 删除明文。加密失败（Keystore 异常）时
+        // 保留原状不删——那是升级前的现状，不因加固而丢数据；save 路径是彻底的失败即关闭。
+        val legacy = prefs.getString(KEY_LEGACY, null) ?: return mutableListOf()
+        val list = parse(legacy)
+        if (list.isNotEmpty()) {
+            SecurePrefs.encrypt(serialize(list))?.let { enc ->
+                prefs.edit().putString(KEY_ENC, enc).remove(KEY_LEGACY).apply()
             }
-        }.getOrDefault(emptyList()).toMutableList()
+        } else {
+            prefs.edit().remove(KEY_LEGACY).apply()
+        }
+        return list
     }
 
     fun save(context: Context, list: List<Instance>) {
+        // 加密失败不落盘：绝不回退明文写入
+        val enc = SecurePrefs.encrypt(serialize(list)) ?: return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_ENC, enc).remove(KEY_LEGACY).apply()
+    }
+
+    private fun parse(raw: String): MutableList<Instance> = runCatching {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Instance(
+                id = o.getString("id"),
+                name = o.getString("name"),
+                url = o.getString("url"),
+                keepScreenOn = o.optBoolean("keepScreenOn", false),
+                createdAt = o.optLong("createdAt", 0L),
+                lastOpenedAt = o.optLong("lastOpenedAt", 0L),
+                unreadDone = o.optBoolean("unreadDone", false),
+                ntfyTopic = o.optString("ntfyTopic").takeIf { it.isNotEmpty() },
+                ntfyKey = o.optString("ntfyKey").takeIf { it.isNotEmpty() },
+            )
+        }
+    }.getOrDefault(emptyList()).toMutableList()
+
+    private fun serialize(list: List<Instance>): String {
         val arr = JSONArray()
         list.forEach { i ->
             arr.put(
@@ -59,10 +89,10 @@ object InstanceStore {
                     .put("lastOpenedAt", i.lastOpenedAt)
                     .put("unreadDone", i.unreadDone)
                     .also { if (i.ntfyTopic != null) it.put("ntfyTopic", i.ntfyTopic) }
+                    .also { if (i.ntfyKey != null) it.put("ntfyKey", i.ntfyKey) }
             )
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY, arr.toString()).apply()
+        return arr.toString()
     }
 
     fun upsert(context: Context, instance: Instance) {

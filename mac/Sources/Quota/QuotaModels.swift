@@ -63,31 +63,44 @@ struct QuotaOverview: Codable, Equatable {
     }
 }
 
-/// 账号本地存储：Application Support/ZCodeRemote/accounts.json（与 InstanceStore 同一套路数）。
+/// 账号本地存储：Application Support/ZCodeRemote/accounts.enc（SecureStore 整文件
+/// AES-256-GCM，密钥在 Keychain）。旧明文 accounts.json 首次加载自动迁移后删除。
 final class QuotaAccountStore: ObservableObject {
     static let shared = QuotaAccountStore()
 
     @Published private(set) var accounts: [LlmAccount] = []
 
     private let url: URL
+    /// 旧版明文 JSON 路径（迁移后删除）。
+    private let legacyURL: URL
 
     private init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ZCodeRemote", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        url = dir.appendingPathComponent("accounts.json")
+        url = dir.appendingPathComponent("accounts.enc")
+        legacyURL = dir.appendingPathComponent("accounts.json")
         load()
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: url) else { return }
-        accounts = (try? JSONDecoder().decode([LlmAccount].self, from: data)) ?? []
+        if let data = SecureStore.decryptFile(at: url) {
+            accounts = (try? JSONDecoder().decode([LlmAccount].self, from: data)) ?? []
+            return
+        }
+        // 旧版明文 JSON：解码成功才迁移（写加密文件并删除明文），失败不动原文件
+        guard let raw = try? Data(contentsOf: legacyURL),
+              let list = try? JSONDecoder().decode([LlmAccount].self, from: raw)
+        else { return }
+        accounts = list
+        persist()
     }
 
     private func persist() {
-        if let data = try? JSONEncoder().encode(accounts) {
-            try? data.write(to: url, options: .atomic)
-        }
+        guard let data = try? JSONEncoder().encode(accounts) else { return }
+        // 加密失败不落盘（SecureStore 内部保证）；顺带确保明文旧文件不再存在
+        SecureStore.encryptAndWrite(data, to: url)
+        try? FileManager.default.removeItem(at: legacyURL)
     }
 
     func account(_ id: UUID) -> LlmAccount? {

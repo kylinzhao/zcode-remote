@@ -216,22 +216,38 @@ enum TaskDone {
         postNotification(instanceID: instanceID, interrupted: interrupted)
     }
 
-    /// 通道二（ntfy 推送）到达。电脑端 hook 已带文案（标题=主机·项目、正文=摘要，失败带 ❌），直接
-    /// 透传显示（Android Notifier 同构）。与 Android 的差异一处：用户正盯着这台电脑的页面时不重复
-    /// 打扰——沿用通道一「在场视为亲眼看到」的策略；空文案兜底本地默认文案。
-    static func handlePush(instanceID: UUID, title: String, body: String) {
+    /// 通道二（ntfy 推送）到达。已认证推送（端到端加密通道验签通过）透传 hook 文案
+    /// （标题=主机·项目、正文=摘要，失败带 ❌，Android Notifier 同构）；旧版明文通道内容
+    /// 不可信（知道 topic 就能伪造任意文案钓鱼），只用本地固定文案并以「未加密」提示引导升级。
+    /// 与 Android 的差异一处：用户正盯着这台电脑的页面时不重复打扰——沿用通道一
+    /// 「在场视为亲眼看到」的策略。
+    static func handlePush(instanceID: UUID, push: NtfyCrypto.PushContent) {
         guard let instance = InstanceStore.shared.instance(instanceID) else { return }
         if userWatching, visibleInstanceID == instanceID { return }
         InstanceStore.shared.markDone(instanceID)
         syncBadge()
-        let content = UNMutableNotificationContent()
-        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let b = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        content.title = t.isEmpty ? "ZCode 任务已结束" : t
-        content.body = b.isEmpty ? "「\(instance.name)」的任务执行完毕，打开查看" : b
-        content.sound = .default
+        let notification = UNMutableNotificationContent()
+        if push.authenticated {
+            let t = NtfyCrypto.sanitizeCopy(push.title, maxLen: 120)
+            let b = NtfyCrypto.sanitizeCopy(push.message, maxLen: 200)
+            notification.title = t.isEmpty ? instance.name : t
+            if push.failed {
+                notification.body = b.isEmpty
+                    ? "「\(instance.name)」的任务执行失败，打开查看"
+                    : "❌ " + b
+            } else {
+                notification.body = b.isEmpty
+                    ? "「\(instance.name)」的任务执行完毕，打开查看"
+                    : b
+            }
+        } else {
+            notification.title = "ZCode 任务已结束"
+            notification.body = "「\(instance.name)」任务已结束（未加密推送，编辑实例重新生成主题可升级加密）"
+        }
+        notification.sound = .default
         // 与通道一共用实例 id 作标识：打开实例时一并撤下，两通道不会叠两条
-        let request = UNNotificationRequest(identifier: instanceID.uuidString, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: instanceID.uuidString,
+                                            content: notification, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 
