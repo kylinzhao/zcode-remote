@@ -23,6 +23,7 @@ import argparse
 import glob
 import json
 import os
+import subprocess
 import sys
 import urllib.request
 from base64 import urlsafe_b64decode
@@ -135,9 +136,11 @@ def build_accounts() -> list[dict]:
         if not keys and not jwt:
             return
         team_cfg = teams.get(name) or (teams.get(ident) if ident else None) or {}
-        entry = {"n": name, "k": keys[0]}
+        # JWT 兜底优先判断：只有 JWT、没有 coding-plan key 时不能索引 keys[0]
         if jwt and not keys:
             entry = {"n": name, "jwt": jwt}
+        else:
+            entry = {"n": name, "k": keys[0]}
         org = team_cfg.get("organization_id")
         proj = team_cfg.get("project_id")
         if org:
@@ -265,8 +268,12 @@ def main() -> int:
     print(f"\n二维码页面：{OUT_HTML}")
     print(f"JSON（手动粘贴用）：{OUT_JSON}")
     if not args.no_open:
-        opener = "open" if sys.platform == "darwin" else "xdg-open"
-        os.system(f"{opener} '{OUT_HTML}' >/dev/null 2>&1 &")
+        if sys.platform == "win32":
+            os.startfile(str(OUT_HTML))  # 系统默认浏览器（HTML 文件关联）
+        elif sys.platform == "darwin":
+            subprocess.run(["open", str(OUT_HTML)], check=False)
+        else:
+            subprocess.run(["xdg-open", str(OUT_HTML)], check=False)
     return 0
 
 
