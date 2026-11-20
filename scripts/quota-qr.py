@@ -220,6 +220,7 @@ def html_page(payload: dict, accounts: list[dict]) -> str:
 </style>
 <h1>ZCode Remote · 账号额度二维码</h1>
 <p class="warn">二维码内含账号凭据，只给信任的设备扫，用完可关闭页面。</p>
+{cards}
 <p>打开手机 ZCode Remote → 右上角「账号额度」→「＋」扫码导入</p>
 {lib_block}
 <script>
