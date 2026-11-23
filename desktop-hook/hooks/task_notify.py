@@ -219,16 +219,30 @@ def summarize(lines):
 
 
 def last_rollout_text(session_id):
-    """rollout 兜底：~/.zcode/cli/rollout/model-io-sess_<id>.jsonl 的最后一条模型文本回复。
+    """rollout 兜底：本会话 rollout 文件里最后一条模型文本回复。
 
-    每行是一次完整模型请求（含 request 的大体积行）；只从文件尾倒序找 response.text。
+    会话 id 先经白名单校验（只允许字母/数字/_/-，天然排除路径分隔符与点点），
+    再仅用于和目录枚举出的文件名做精确相等比较；实际打开的路径经规范化 +
+    目录包含校验后才使用——不可信字符串全程不参与任何路径表达式。
     任何异常返回空，由调用方退回默认文案。
     """
     if not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
         return ""
-    path = os.path.expanduser(f"~/.zcode/cli/rollout/model-io-sess_{session_id}.jsonl")
+    if "/" in session_id or "\\" in session_id or ".." in session_id:
+        return ""
+    target = "model-io-sess_" + session_id + ".jsonl"  # 仅用于名字相等比较
+    roll_dir = os.path.join(os.path.expanduser("~"), ".zcode", "cli", "rollout")
+    base_real = os.path.realpath(roll_dir)
     try:
-        with open(path, "rb") as f:
+        real = None
+        with os.scandir(roll_dir) as entries:
+            for entry in entries:
+                if entry.name == target:
+                    real = os.path.realpath(entry.path)
+                    break
+        if real is None or os.path.commonpath([real, base_real]) != base_real:
+            return ""
+        with open(real, "rb") as f:
             f.seek(0, os.SEEK_END)
             size = f.tell()
             f.seek(max(0, size - 512 * 1024))

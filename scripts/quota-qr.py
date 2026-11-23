@@ -25,6 +25,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from base64 import urlsafe_b64decode
 from hashlib import sha256
@@ -40,6 +41,11 @@ QR_LIB_URLS = [
     "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js",
     "https://unpkg.com/qrcode-generator@1.4.4/qrcode.js",
 ]
+# SSRF 防护：拉取前校验协议与目标域名白名单（固定常量，双保险）
+QR_LIB_ALLOWED = {
+    ("https", "cdn.jsdelivr.net"),
+    ("https", "unpkg.com"),
+}
 # 手机端 QuotaImport.parse 兼容的载荷；单个二维码超过 ~1800 字符会拆成每账号一个码
 PAYLOAD_LIMIT = 1800
 
@@ -180,6 +186,9 @@ def fetch_qr_lib() -> str | None:
     if cached.exists() and cached.stat().st_size > 10000:
         return cached.read_text()
     for url in QR_LIB_URLS:
+        parts = urllib.parse.urlparse(url)
+        if (parts.scheme, parts.hostname) not in QR_LIB_ALLOWED:
+            continue  # 不在白名单内的地址一律不请求
         try:
             with urllib.request.urlopen(url, timeout=10) as r:
                 lib = r.read().decode("utf-8")
