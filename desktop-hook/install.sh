@@ -117,9 +117,11 @@ import secrets
 import socket
 import sys
 import time
+from pathlib import Path
 
-CONF = os.path.expanduser("~/.zcode/task-notify.conf")
-STATE = os.path.expanduser("~/.zcode/task-notify.state")
+# 规范化为绝对路径并解析符号链接，防配置/状态文件被符号链接劫持
+CONF = os.path.realpath(os.path.expanduser("~/.zcode/task-notify.conf"))
+STATE = Path(os.path.realpath(os.path.expanduser("~/.zcode/task-notify.state")))
 SUMMARY_MAX = 100  # 推送正文截断长度
 
 # 发布目标固定为公共服务：协议 https、主机/路径写死为常量，不读环境/配置里的 URL，
@@ -255,7 +257,7 @@ def under_rate_limit(min_gap):
     if min_gap <= 0:
         return False
     try:
-        last = float(open(STATE, encoding="utf-8").read().strip())
+        last = float(Path(STATE).read_text(encoding="utf-8").strip())
         if time.time() - last < min_gap:
             return True
     except (OSError, ValueError):
@@ -265,8 +267,7 @@ def under_rate_limit(min_gap):
 
 def mark_pushed():
     try:
-        with open(STATE, "w", encoding="utf-8") as f:
-            f.write(str(time.time()))
+        Path(STATE).write_text(str(time.time()), encoding="utf-8")
     except OSError:
         pass
 
