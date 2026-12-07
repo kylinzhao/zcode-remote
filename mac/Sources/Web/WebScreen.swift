@@ -187,6 +187,7 @@ private struct WebView: NSViewRepresentable {
         view.customUserAgent = Urls.desktopUserAgent
         view.allowsBackForwardNavigationGestures = true
         view.navigationDelegate = context.coordinator
+        view.uiDelegate = context.coordinator
         context.coordinator.progressObservation = view.observe(\.estimatedProgress, options: [.new]) { obj, _ in
             let p = obj.estimatedProgress
             DispatchQueue.main.async { self.onProgress(p) }
@@ -212,7 +213,7 @@ private struct WebView: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var parent: WebView
         var progressObservation: NSKeyValueObservation?
         var lastReloadToken = 0
@@ -239,6 +240,24 @@ private struct WebView: NSViewRepresentable {
                 break
             default:
                 break
+            }
+        }
+
+        /// 网页 input[type=file]：macOS 的 WKWebView 默认禁用文件上传，必须在这里弹出系统选择面板
+        func webView(_ webView: WKWebView,
+                     runOpenPanelWith parameters: WKOpenPanelParameters,
+                     initiatedByFrame frame: WKFrameInfo,
+                     completionHandler: @escaping ([URL]?) -> Void) {
+            let panel = NSOpenPanel()
+            panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+            panel.canChooseDirectories = parameters.allowsDirectories
+            panel.canChooseFiles = true
+            guard let window = webView.window else {
+                completionHandler(nil)
+                return
+            }
+            panel.beginSheetModal(for: window) { response in
+                completionHandler(response == .OK ? panel.urls : nil)
             }
         }
 

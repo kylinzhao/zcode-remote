@@ -17,6 +17,8 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.SslErrorHandler
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -37,6 +39,8 @@ class WebActivity : Activity() {
     private lateinit var web: WebView
     private var instance: Instance? = null
     private var resumed = false
+    /** 网页文件选择器的回调：结果经 onActivityResult 回填，取消也要回填 null 否则页面一直等待。 */
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,6 +110,26 @@ class WebActivity : Activity() {
         configureWebView()
         applyInstanceState()
         web.loadUrl(instance!!.url)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_FILE_CHOOSER) return
+        val callback = fileChooserCallback ?: return
+        fileChooserCallback = null
+        if (resultCode != RESULT_OK || data == null) {
+            callback.onReceiveValue(null)
+            return
+        }
+        // 系统的 parseResult 只读 Intent.getData()，多选结果放在 ClipData 里，需要自行取
+        val clip = data.clipData
+        val uris: Array<Uri>? = if (clip != null && clip.itemCount > 0) {
+            Array(clip.itemCount) { clip.getItemAt(it).uri }
+        } else {
+            data.data?.let { arrayOf(it) }
+        }
+        callback.onReceiveValue(uris)
     }
 
     override fun onResume() {
@@ -253,11 +277,29 @@ class WebActivity : Activity() {
         web.setDownloadListener { url, _, _, _, _ ->
             if (url.isNotBlank()) openExternally(url)
         }
-        web.webChromeClient = object : android.webkit.WebChromeClient() {
+        web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
                 binding.progress.visibility =
                     if (newProgress < 100 && binding.error.visibility != View.VISIBLE) View.VISIBLE
                     else View.GONE
+            }
+
+            /** 接住页面的 input[type=file]：交给系统文件选择器，结果在 onActivityResult 回填 */
+            override fun onShowFileChooser(
+                view: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: WebChromeClient.FileChooserParams,
+            ): Boolean {
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = filePathCallback
+                return try {
+                    startActivityForResult(fileChooserParams.createIntent(), REQ_FILE_CHOOSER)
+                    true
+                } catch (e: ActivityNotFoundException) {
+                    fileChooserCallback = null
+                    Toast.makeText(this@WebActivity, R.string.toast_not_supported, Toast.LENGTH_SHORT).show()
+                    false
+                }
             }
         }
     }
@@ -323,6 +365,8 @@ class WebActivity : Activity() {
     }
 
     override fun onDestroy() {
+        fileChooserCallback?.onReceiveValue(null)
+        fileChooserCallback = null
         web.apply {
             loadUrl("about:blank")
             onPause()
@@ -333,6 +377,7 @@ class WebActivity : Activity() {
 
     companion object {
         private const val EXTRA_ID = "id"
+        private const val REQ_FILE_CHOOSER = 1
 
         fun intent(context: Context, instanceId: String, clearTop: Boolean = false): Intent =
             Intent(context, WebActivity::class.java).putExtra(EXTRA_ID, instanceId).apply {
