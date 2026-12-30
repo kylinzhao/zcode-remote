@@ -104,12 +104,23 @@ enum QuotaClient {
                 "X-ZCode-App-Version": appVersion,
                 "X-Release-Channel": "stable",
                 "X-Client-Language": "zh-CN",
+                // v4 billing 接口把设备 ID 当必填参数：缺 X-Device-Mid 返回 HTTP 400（code 3001 请求参数错误）
+                "X-Device-Mid": deviceMid,
             ])
         guard businessOK(resp) else {
             throw QuotaError("billing 接口返回 code=\(resp["code"] as? Int ?? -1)")
         }
         return parseBalance(resp)
     }
+
+    /// 本机设备 ID（X-Device-Mid，非敏感、不与账号绑定）：每台设备一个稳定随机 UUID，首次用时生成并保存。
+    private static let deviceMid: String = {
+        let key = "quota_device_mid"
+        if let saved = UserDefaults.standard.string(forKey: key) { return saved }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: key)
+        return id
+    }()
 
     // MARK: - HTTP
 

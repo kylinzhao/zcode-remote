@@ -68,6 +68,8 @@ class ScanActivity : Activity(), TextureView.SurfaceTextureListener {
         binding.btnBack.setOnClickListener { finish() }
         if (accountMode) {
             binding.tvHint.setText(R.string.scan_hint_accounts)
+            // 账号模式下这个入口进的是手填表单（可整段粘 JSON），不再是「粘贴链接」
+            binding.btnPaste.setText(R.string.quota_add_manual)
         }
         binding.btnPaste.setOnClickListener {
             if (accountMode) {

@@ -153,6 +153,17 @@
                 android:minWidth="140dp"
                 android:text="@string/btn_retry"
                 android:textColor="@android:color/white" />
+
+            <Button
+                android:id="@+id/btn_rebind"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_btn_primary"
+                android:minWidth="140dp"
+                android:text="@string/btn_rebind_scan"
+                android:textColor="@android:color/white"
+                android:visibility="gone" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

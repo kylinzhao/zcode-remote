@@ -121,4 +121,38 @@ class TrustPolicyTest {
         assertNull(Urls.parseQrParams("http://zcode.z.ai/remote?sid=S"))
         assertNull(Urls.parseQrParams("not a url"))
     }
+
+    // —— 旧版路径形态：v4 入口只有 /remote/v4（桌面端按 <origin>/remote/v4 拼接），线上其余带子路径的均 404 ——
+
+    @Test
+    fun qr_params_path_form_is_legacy() {
+        // v1~v3 时代的 /remote/<id>，以及旧桌面端的 /remote/v3
+        assertTrue(Urls.parseQrParams("https://zcode.z.ai/remote/abc123")!!.legacyPath)
+        assertTrue(Urls.parseQrParams("https://zcode.z.ai/remote/abc123?hash=deadbeef")!!.legacyPath)
+        assertTrue(Urls.parseQrParams("https://zcode.z.ai/remote/v3?sid=S1")!!.legacyPath)
+    }
+
+    @Test
+    fun qr_params_v4_entry_not_legacy() {
+        for (url in listOf(
+            "https://zcode.z.ai/remote/v4?sid=S1&mid=M1",
+            "https://zcode.z.ai/remote/v4/",
+            "https://zcode.z.ai/remote/v4?code=x&state=y",
+            "https://zcode.z.ai/remote?sid=S1",
+            "https://zcode.z.ai/remote",
+            "https://zcode.z.ai/remote/",
+        )) {
+            assertFalse(url, Urls.parseQrParams(url)!!.legacyPath)
+        }
+    }
+
+    @Test
+    fun third_party_login_hosts_recognized() {
+        // 官方门禁 Global 区的社交登录：转浏览器前要提示登录态存不回本 App
+        assertTrue(TrustPolicy.isThirdPartyLogin("https://accounts.google.com/o/oauth2/v2/auth?client_id=x"))
+        assertTrue(TrustPolicy.isThirdPartyLogin("https://github.com/login/oauth/authorize?client_id=x"))
+        assertFalse(TrustPolicy.isThirdPartyLogin("https://zchat.z.ai/auth"))
+        assertFalse(TrustPolicy.isThirdPartyLogin("https://accounts.google.com.evil.com/"))
+        assertFalse(TrustPolicy.isThirdPartyLogin("not a url"))
+    }
 }

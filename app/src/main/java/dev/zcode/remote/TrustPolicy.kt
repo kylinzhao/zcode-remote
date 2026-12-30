@@ -24,6 +24,14 @@ object TrustPolicy {
     /** 已知登录/资产域（可注册域）：仅用于主框架导航放行；注入与 bridge 不在此域生效。 */
     private val NAV_BASE_DOMAINS = listOf("z.ai", "bigmodel.cn")
 
+    /**
+     * 第三方登录授权域（官方门禁 Global 区的 Google / Github 等）。它们不在导航白名单内，
+     * 转系统浏览器后登录态存不回本 WebView——转出去之前要向用户说明（WebActivity）。
+     */
+    private val THIRD_PARTY_LOGIN_HOSTS = listOf(
+        "accounts.google.com", "github.com", "appleid.apple.com", "login.microsoftonline.com",
+    )
+
     private fun parse(url: String): URI? =
         runCatching { URI(url.trim()) }.getOrNull()
 
@@ -56,5 +64,11 @@ object TrustPolicy {
     fun isAllowedInjection(url: String, instanceUrl: String): Boolean {
         val host = normalizeHost(url) ?: return false
         return host == normalizeHost(instanceUrl)
+    }
+
+    /** 目标是否为第三方登录授权页（在浏览器里完成后登录态不会回到本 WebView）。 */
+    fun isThirdPartyLogin(url: String): Boolean {
+        val host = normalizeHost(url) ?: return false
+        return THIRD_PARTY_LOGIN_HOSTS.any { host == it || host.endsWith(".$it") }
     }
 }

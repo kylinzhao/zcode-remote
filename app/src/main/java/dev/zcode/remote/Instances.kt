@@ -147,6 +147,11 @@ data class QrParams(
     val appVersion: String?,
     /** 旧版凭据格式（带 hash/t 参数）：官方 v4 会判定过期拒绝，仅提示不阻断。 */
     val legacyCredential: Boolean,
+    /**
+     * 旧版路径形态：v4 入口只有 /remote/v4（桌面端按 <origin>/remote/v4 拼接），其余带子路径的
+     * /remote/<段>（如 /remote/<id>、/remote/v3）线上已 404（2026-12 实测）。仅提示不阻断。
+     */
+    val legacyPath: Boolean,
 )
 
 object Urls {
@@ -163,13 +168,17 @@ object Urls {
 
     /**
      * 解析官方桌面端二维码/链接参数（与上游 buildWebRemoteControlExternalQrUrl 对齐）：
-     * v4 格式 = sid/mid/name/app_version；带 hash 或 t 参数属旧版凭据格式，
-     * v4 手机页会判定过期拒绝——App 只提示，不阻断（留给官方页面自己处理）。
+     * v4 链接 = https://zcode.z.ai/remote/v4?sid/mid/name/app_version（路径来自桌面端的
+     * baseUrl）；带 hash 或 t 参数属旧版凭据格式，v4 手机页会判定过期拒绝；带子路径的
+     * /remote/<段> 属旧版入口，线上已 404——App 都只提示，不阻断（留给官方页面自己处理）。
      * 解析用 java.net.URI（纯 JDK）：Android 全支持，且 JVM 单测跑的是真实现。
      */
     fun parseQrParams(url: String): QrParams? = runCatching {
         val u = URI(url.trim())
         if (!u.scheme.equals("https", true)) return null
+        // 路径判定要在「无 query」的提前返回之前算：最常见的旧链接 /remote/<id> 根本没有 query
+        val path = u.rawPath.orEmpty().trimEnd('/')
+        val legacyPath = path.startsWith("/remote/") && path != "/remote/v4"
         val pairs = u.rawQuery?.split("&")
             ?.mapNotNull { part ->
                 val kv = part.split("=", limit = 2)
@@ -178,7 +187,7 @@ object Urls {
                     else -> null
                 }
             }
-            ?: return QrParams(null, null, null, null, legacyCredential = false)
+            ?: return QrParams(null, null, null, null, legacyCredential = false, legacyPath = legacyPath)
         fun param(key: String): String? =
             pairs.firstOrNull { it.first == key }?.second?.trim()?.takeIf { it.isNotEmpty() }
         QrParams(
@@ -187,6 +196,7 @@ object Urls {
             name = param("name"),
             appVersion = param("app_version"),
             legacyCredential = pairs.any { it.first == "hash" || it.first == "t" },
+            legacyPath = legacyPath,
         )
     }.getOrNull()
 

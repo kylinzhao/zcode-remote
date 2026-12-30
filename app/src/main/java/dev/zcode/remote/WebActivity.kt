@@ -40,6 +40,8 @@ class WebActivity : Activity() {
     private var resumed = false
     /** 当前主框架页面是否为实例自己的域：注入脚本与 bridge 只在此为 true 时生效。 */
     private var trustedPage = false
+    /** 换链接后新页面加载完清一次历史：返回键不再退回已失效的旧链接页。 */
+    private var clearHistoryOnFinish = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -100,6 +102,8 @@ class WebActivity : Activity() {
             hideError()
             instance?.let { web.loadUrl(it.url) }
         }
+        // 旧版链接已死（官方域 404）：就地扫新二维码换链接，名称/提醒设置保留
+        binding.btnRebind.setOnClickListener { startRebind() }
         // 下拉刷新：页面卡死时的就地恢复手段
         binding.pull.setup(web, binding.refreshSpinner) {
             hideError()
@@ -220,6 +224,10 @@ class WebActivity : Activity() {
                 if (trustedPage) {
                     view.evaluateJavascript(DetectorJs.source, null)
                 }
+                if (clearHistoryOnFinish) {
+                    clearHistoryOnFinish = false
+                    view.clearHistory()
+                }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -268,7 +276,11 @@ class WebActivity : Activity() {
             ) {
                 if (request.isForMainFrame) {
                     binding.pull.setRefreshing(false)
-                    showError(getString(R.string.error_http, errorResponse.statusCode))
+                    // 官方域主框架 404 = v4 之前的旧版链接（/remote/<id>、/remote/v3 线上已下线）：
+                    // 给出原因和出路，而不是一句裸的 HTTP 状态码
+                    val deadLink = errorResponse.statusCode == 404 &&
+                        (instance?.url?.let { TrustPolicy.isOfficial(it) } ?: false)
+                    showError(getString(R.string.error_http, errorResponse.statusCode), deadLink)
                 }
             }
         }
@@ -312,16 +324,24 @@ class WebActivity : Activity() {
     /** 白名单外的 https 主框架导航：不留在 WebView，弹确认后转系统浏览器。 */
     private fun confirmOpenExternal(url: String) {
         val host = runCatching { Uri.parse(url).host }.getOrNull() ?: url
+        // 第三方登录授权（官方门禁 Global 区的 Google/Github）：在浏览器里完成后登录态存不回
+        // 本 WebView，转出去之前先说清楚，免得用户绕一圈还卡在登录页
+        val loginNote =
+            if (TrustPolicy.isThirdPartyLogin(url)) "\n\n" + getString(R.string.nav_external_login_note)
+            else ""
         AlertDialog.Builder(this)
             .setTitle(R.string.nav_external_title)
-            .setMessage(getString(R.string.nav_external_msg, host))
+            .setMessage(getString(R.string.nav_external_msg, host) + loginNote)
             .setPositiveButton(R.string.nav_external_ok) { _, _ -> openExternally(url) }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
-    private fun showError(message: String) {
-        binding.errorMsg.text = message
+    /** deadLink：官方域主框架 404（v4 之前的旧版链接已停用）——说明原因并给出扫码重新绑定入口。 */
+    private fun showError(message: String, deadLink: Boolean = false) {
+        binding.errorTitle.setText(if (deadLink) R.string.error_link_dead_title else R.string.error_title)
+        binding.errorMsg.text = if (deadLink) getString(R.string.error_link_dead) else message
+        binding.btnRebind.visibility = if (deadLink) View.VISIBLE else View.GONE
         binding.error.visibility = View.VISIBLE
         binding.progress.visibility = View.GONE
     }
@@ -366,8 +386,45 @@ class WebActivity : Activity() {
         super.onDestroy()
     }
 
+    /** 旧版链接已死：直接扫电脑端新二维码换链接，名称/提醒设置保留（与编辑页「扫码重新绑定」同一流程）。 */
+    private fun startRebind() {
+        val current = instance ?: return
+        startActivityForResult(ScanActivity.rebindIntent(this, current.id), RC_REBIND)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != RC_REBIND || resultCode != RESULT_OK) return
+        val url = data?.getStringExtra(ScanActivity.EXTRA_OUT_URL)?.let { Urls.sanitize(it) } ?: return
+        val current = instance ?: return
+        if (TrustPolicy.isOfficial(url)) {
+            applyRebind(current, url)
+            return
+        }
+        // 扫到的是非官方域：与添加流程一致，显式确认后才换链接
+        AlertDialog.Builder(this)
+            .setTitle(R.string.confirm_unofficial_title)
+            .setMessage(getString(R.string.confirm_unofficial_msg, TrustPolicy.normalizeHost(url) ?: url))
+            .setPositiveButton(R.string.confirm_unofficial_ok) { _, _ -> applyRebind(current, url) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun applyRebind(current: Instance, url: String) {
+        current.url = url
+        InstanceStore.upsert(this, current)
+        // 先同步内存里的 instance：紧随其后的 onResume 据 old.url != fresh.url 判断是否重载
+        instance = current
+        applyInstanceState()
+        clearHistoryOnFinish = true
+        hideError()
+        web.loadUrl(url)
+    }
+
     companion object {
         private const val EXTRA_ID = "id"
+        private const val RC_REBIND = 43
 
         fun intent(context: Context, instanceId: String, clearTop: Boolean = false): Intent =
             Intent(context, WebActivity::class.java).putExtra(EXTRA_ID, instanceId).apply {

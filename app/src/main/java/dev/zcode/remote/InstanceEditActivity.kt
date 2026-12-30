@@ -90,8 +90,10 @@ class InstanceEditActivity : Activity() {
             info.visibility = View.GONE
             return
         }
-        if (qr.legacyCredential) {
-            info.text = getString(R.string.qr_legacy_format)
+        if (qr.legacyCredential || qr.legacyPath) {
+            info.setText(
+                if (qr.legacyCredential) R.string.qr_legacy_format else R.string.qr_legacy_path
+            )
             info.setTextColor(getColor(R.color.danger_c))
             info.visibility = View.VISIBLE
             return

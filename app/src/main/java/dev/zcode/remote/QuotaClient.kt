@@ -1,5 +1,6 @@
 package dev.zcode.remote
 
+import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -9,6 +10,7 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 
 /** 一个额度条目（如「每 5 小时额度」「每周额度」或 billing 通道的按模型明细）。 */
@@ -153,13 +155,16 @@ internal fun tierRank(tier: String?): Int? {
  * 1. coding-plan key → open.bigmodel.cn /api/monitor/usage/quota/limit（团队走 ?type=2 + 组织/项目头），
  *    业务拒绝或网络失败自动换 api.z.ai 同路径；
  * 2. 同上通道的 /api/biz/subscription/list（套餐名/到期）与 /api/biz/customer-package-reset/list（重置卡，尽力而为）；
- * 3. JWT → zcode.z.ai /api/v1/zcode-plan/billing/balance 兜底。
+ * 3. JWT → zcode.z.ai /api/v1/zcode-plan/billing/balance 兜底。v4 起该接口要求 X-Device-Mid（见 DeviceId）。
  */
 object QuotaClient {
 
     // 对齐最新桌面客户端版本（zai-org/ZCode v4.2.0）；billing 接口按此上报版本
     private const val APP_VERSION = "4.2.0"
     private val NO_PLAN_WORDS = listOf("不存在coding plan", "没有资格")
+
+    /** 本机设备 ID（X-Device-Mid），QuotaActivity 进入时注入；未注入时退回一次性随机值。 */
+    @Volatile var deviceMid: String = ""
 
     /** 刷新一个账号；失败抛 Exception（消息已面向用户）。 */
     fun refresh(account: LlmAccount): QuotaOverview {
@@ -256,6 +261,13 @@ object QuotaClient {
                 "X-ZCode-App-Version" to APP_VERSION,
                 "X-Release-Channel" to "stable",
                 "X-Client-Language" to "zh-CN",
+                // v4 billing 接口把设备 ID 当必填参数：缺 X-Device-Mid 返回 HTTP 400（code 3001 请求参数错误）。
+                // 其余几项与桌面端来源头保持一致（buildZCodeSourceHeadersFromContext）。
+                "X-Device-Mid" to deviceMid.ifEmpty { UUID.randomUUID().toString() },
+                "X-Platform" to "android-${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}",
+                "X-Os-Category" to "android",
+                "X-Os-Version" to Build.VERSION.SDK_INT.toString(),
+                "X-Client-Timezone" to TimeZone.getDefault().id,
             ),
         )
         if (!businessOk(resp)) {
@@ -433,7 +445,11 @@ object QuotaClient {
                 conn.setRequestProperty("x-request-id", UUID.randomUUID().toString())
                 extraHeaders.forEach { (k, v) -> conn.setRequestProperty(k, v) }
                 val code = conn.responseCode
-                val body = (conn.inputStream ?: conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+                // 4xx/5xx 必须走 errorStream：Android 的 HttpURLConnection 在错误码上读 inputStream
+                // 会直接抛 FileNotFoundException(url)，旧代码把它当 IOException 汇报成「网络错误：<url>」，
+                // 把真因（401/403…）整个掩盖了——手机上「网络错误」的 billing 链接即此问题
+                val stream = if (code >= 400) conn.errorStream else conn.inputStream
+                val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
                 if (code == 429 && attempt == 0) {
                     Thread.sleep(2000)
                     return@repeat
