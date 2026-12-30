@@ -85,4 +85,40 @@ class TrustPolicyTest {
         assertEquals("zcode.z.ai", TrustPolicy.normalizeHost("https://ZCODE.Z.AI./remote"))
         assertNull(TrustPolicy.normalizeHost("not a url"))
     }
+
+    // —— 官方 v4 二维码参数解析（对齐上游 buildWebRemoteControlExternalQrUrl）——
+
+    @Test
+    fun qr_params_v4_full() {
+        val qr = Urls.parseQrParams(
+            "https://zcode.z.ai/remote?sid=S123&mid=M456&name=HomeMac&app_version=4.2.0"
+        )!!
+        assertEquals("S123", qr.sid)
+        assertEquals("M456", qr.mid)
+        assertEquals("HomeMac", qr.name)
+        assertEquals("4.2.0", qr.appVersion)
+        assertFalse(qr.legacyCredential)
+    }
+
+    @Test
+    fun qr_params_v4_path_variants_accepted() {
+        // v4 入口可能是 /remote 或 /remote/v4（带尾参），路径不影响参数解析
+        val qr = Urls.parseQrParams("https://zcode.z.ai/remote/v4?sid=S1")!!
+        assertEquals("S1", qr.sid)
+        assertNull(qr.name)
+        assertFalse(qr.legacyCredential)
+    }
+
+    @Test
+    fun qr_params_legacy_hash_or_t_flagged() {
+        assertTrue(Urls.parseQrParams("https://zcode.z.ai/remote/abc?hash=deadbeef")!!.legacyCredential)
+        assertTrue(Urls.parseQrParams("https://zcode.z.ai/remote/abc?t=1699999999")!!.legacyCredential)
+        assertFalse(Urls.parseQrParams("https://zcode.z.ai/remote/abc")!!.legacyCredential)
+    }
+
+    @Test
+    fun qr_params_non_https_or_invalid_return_null() {
+        assertNull(Urls.parseQrParams("http://zcode.z.ai/remote?sid=S"))
+        assertNull(Urls.parseQrParams("not a url"))
+    }
 }

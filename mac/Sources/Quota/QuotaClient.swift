@@ -6,7 +6,7 @@ import Foundation
 /// JWT → zcode.z.ai billing/balance 兜底。
 enum QuotaClient {
 
-    private static let appVersion = "3.14.0"
+    private static let appVersion = "4.2.0"  // 对齐最新桌面客户端（zai-org/ZCode v4.2.0）
     private static let noPlanWords = ["不存在coding plan", "没有资格"]
 
     static func tierRank(_ tier: String?) -> Int {

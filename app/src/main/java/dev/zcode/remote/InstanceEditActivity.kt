@@ -73,8 +73,50 @@ class InstanceEditActivity : Activity() {
 
     private fun updateUrlWarning() {
         val url = binding.inputUrl.text?.toString()?.trim().orEmpty()
-        binding.tvUrlWarning.visibility =
-            if (url.isNotEmpty() && !TrustPolicy.isOfficial(url)) View.VISIBLE else View.GONE
+        val unofficial = url.isNotEmpty() && !TrustPolicy.isOfficial(url)
+        binding.tvUrlWarning.visibility = if (unofficial) View.VISIBLE else View.GONE
+        updateQrInfo(url, unofficial)
+    }
+
+    /** 官方 v4 二维码参数识别：设备名/桌面版本/旧格式提示（非官方域不重复提示）。 */
+    private fun updateQrInfo(url: String, unofficial: Boolean) {
+        val info = binding.tvQrInfo
+        if (unofficial || url.isEmpty()) {
+            info.visibility = View.GONE
+            return
+        }
+        val qr = Urls.parseQrParams(url)
+        if (qr == null) {
+            info.visibility = View.GONE
+            return
+        }
+        if (qr.legacyCredential) {
+            info.text = getString(R.string.qr_legacy_format)
+            info.setTextColor(getColor(R.color.danger_c))
+            info.visibility = View.VISIBLE
+            return
+        }
+        if (TrustPolicy.isOfficial(url)) {
+            when {
+                qr.sid != null -> {
+                    info.text = when {
+                        qr.name != null && qr.appVersion != null ->
+                            getString(R.string.qr_v4_with_sid, qr.name, qr.appVersion)
+                        else -> getString(R.string.qr_v4_with_sid_min)
+                    }
+                    info.setTextColor(getColor(R.color.on_surface_variant_c))
+                    info.visibility = View.VISIBLE
+                }
+                qr.sid == null && (qr.mid != null || qr.name != null || qr.appVersion != null) -> {
+                    info.text = getString(R.string.qr_v4_no_sid)
+                    info.setTextColor(getColor(R.color.on_surface_variant_c))
+                    info.visibility = View.VISIBLE
+                }
+                else -> info.visibility = View.GONE
+            }
+        } else {
+            info.visibility = View.GONE
+        }
     }
 
     @Deprecated("Deprecated in Java")

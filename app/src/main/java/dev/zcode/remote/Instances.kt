@@ -6,6 +6,8 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
+import java.net.URLDecoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -137,6 +139,16 @@ object InstanceStore {
 /** 实例隔离 Profile 名（WebView MULTI_PROFILE）：仅字母数字，规避内核对名字字符集的校验。 */
 fun webViewProfileName(instanceId: String) = "inst" + instanceId.replace("-", "")
 
+/** 官方桌面端 v4 二维码参数（web-remote-control v2）：sid=设备会话，mid=设备 id，name=设备名。 */
+data class QrParams(
+    val sid: String?,
+    val mid: String?,
+    val name: String?,
+    val appVersion: String?,
+    /** 旧版凭据格式（带 hash/t 参数）：官方 v4 会判定过期拒绝，仅提示不阻断。 */
+    val legacyCredential: Boolean,
+)
+
 object Urls {
     private val trailingJunk = Regex("[\\s\"'<>),.;。」』）】]+")
     /** 清洗粘贴内容：去空白/控制字符/首尾杂字符，仅接受 https，返回规范化的完整 URL 或 null。 */
@@ -148,6 +160,35 @@ object Urls {
         if (host.isBlank()) return null
         return s
     }
+
+    /**
+     * 解析官方桌面端二维码/链接参数（与上游 buildWebRemoteControlExternalQrUrl 对齐）：
+     * v4 格式 = sid/mid/name/app_version；带 hash 或 t 参数属旧版凭据格式，
+     * v4 手机页会判定过期拒绝——App 只提示，不阻断（留给官方页面自己处理）。
+     * 解析用 java.net.URI（纯 JDK）：Android 全支持，且 JVM 单测跑的是真实现。
+     */
+    fun parseQrParams(url: String): QrParams? = runCatching {
+        val u = URI(url.trim())
+        if (!u.scheme.equals("https", true)) return null
+        val pairs = u.rawQuery?.split("&")
+            ?.mapNotNull { part ->
+                val kv = part.split("=", limit = 2)
+                when (kv.size) {
+                    2 -> kv[0] to URLDecoder.decode(kv[1], "UTF-8")
+                    else -> null
+                }
+            }
+            ?: return QrParams(null, null, null, null, legacyCredential = false)
+        fun param(key: String): String? =
+            pairs.firstOrNull { it.first == key }?.second?.trim()?.takeIf { it.isNotEmpty() }
+        QrParams(
+            sid = param("sid"),
+            mid = param("mid"),
+            name = param("name"),
+            appVersion = param("app_version"),
+            legacyCredential = pairs.any { it.first == "hash" || it.first == "t" },
+        )
+    }.getOrNull()
 
     /** 从远程链接的 name 参数建议实例名（去掉 .local 后缀）。 */
     fun suggestName(url: String): String? {

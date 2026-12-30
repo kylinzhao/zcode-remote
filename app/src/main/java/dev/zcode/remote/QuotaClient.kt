@@ -157,7 +157,8 @@ internal fun tierRank(tier: String?): Int? {
  */
 object QuotaClient {
 
-    private const val APP_VERSION = "3.14.0"
+    // 对齐最新桌面客户端版本（zai-org/ZCode v4.2.0）；billing 接口按此上报版本
+    private const val APP_VERSION = "4.2.0"
     private val NO_PLAN_WORDS = listOf("不存在coding plan", "没有资格")
 
     /** 刷新一个账号；失败抛 Exception（消息已面向用户）。 */

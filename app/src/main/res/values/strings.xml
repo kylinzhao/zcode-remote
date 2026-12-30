@@ -84,6 +84,10 @@
     <string name="notif_text_interrupted">「%1$s」执行中与电脑的连接断开，任务状态请打开确认</string>
     <!-- 域名信任 -->
     <string name="edit_unofficial_warning">⚠ 该网址不是 ZCode 官方域名（zcode.z.ai）。仿冒页面可能借「ZCode 登录」窃取凭据，请核对域名。</string>
+    <string name="qr_legacy_format">⚠ 检测到旧版链接格式（含 hash/t）。桌面端 v4 已弃用该格式，请在电脑端「远程访问」重新生成二维码。</string>
+    <string name="qr_v4_with_sid">已识别 v4 链接：设备「%1$s」 · 桌面端 %2$s</string>
+    <string name="qr_v4_with_sid_min">已识别 v4 链接（含设备会话）</string>
+    <string name="qr_v4_no_sid">链接未含设备会话（sid）：打开后将显示扫码配对页，需在电脑端重新生成或从设备列表选择</string>
     <string name="confirm_unofficial_title">添加非官方域名？</string>
     <string name="confirm_unofficial_msg">「%1$s」不是 ZCode 官方域名（zcode.z.ai）。该页面可能仿冒 ZCode 登录页窃取凭据，仅在你确认域名可信时继续。</string>
     <string name="confirm_unofficial_ok">仍要添加</string>

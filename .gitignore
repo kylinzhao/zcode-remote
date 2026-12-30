@@ -13,3 +13,4 @@ keystore/
 .video_agent/
 __pycache__/
 .mimosa/
+.kotlin/
