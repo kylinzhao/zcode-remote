@@ -150,7 +150,9 @@ object NtfyCrypto {
         System.arraycopy(nonce, 0, block, 0, NONCE_BYTES)
         var offset = 0
         var counter = 0L
-        while (offset < out.size) {
+        // 长度先取到局部变量：静态分析器（semgrep）的 Kotlin 语法不认 `x < arr.size` 这种写法
+        val total = out.size
+        while (offset < total) {
             block[NONCE_BYTES] = (counter ushr 24).toByte()
             block[NONCE_BYTES + 1] = (counter ushr 16).toByte()
             block[NONCE_BYTES + 2] = (counter ushr 8).toByte()

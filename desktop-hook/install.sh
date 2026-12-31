@@ -13,6 +13,9 @@
 #       改动请两处同步。
 set -e
 
+# HOME 未设或为空时立刻退出：否则下面所有路径都会落到根目录（/.zcode/…），rm -rf 也指向那里
+: "${HOME:?未设置 HOME，拒绝安装：所有路径都会落到根目录。请在正常登录的终端里重新运行}"
+
 TOPIC="${1:-}"
 KEY="${2:-}"
 if [ -z "$TOPIC" ]; then
@@ -448,13 +451,14 @@ PY
 
 # ---- 2. 缓存副本：installPath 与 marketplaces 缓存 ----
 rm -rf "$HOME/.zcode/cli/plugins/cache/dev-task-notify-local" "$MP"
-mkdir -p "$(dirname "$CACHE")"
+mkdir -p "$(dirname "$CACHE")" "$(dirname "$MP")"
 cp -R "$SRC/task-notify" "$CACHE"
 cp -R "$SRC" "$MP"
 
 # ---- 3. 三处 JSON 注册（marketplace / 安装表 / 启用开关）----
 python3 - "$SRC" "$CACHE" <<'PY'
 import datetime, json, os, sys, uuid
+from pathlib import Path
 
 src, cache = sys.argv[1], sys.argv[2]
 home = os.path.expanduser("~")
@@ -462,8 +466,25 @@ now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.0
 txn = str(uuid.uuid4())
 pid = "task-notify@dev-task-notify-local"
 
+
+def load(path):
+    # ZCode 桌面端读写这些文件一律 UTF-8；Windows 上 open() 默认跟随系统代码页，必须显式指定，
+    # 否则含中文的配置会解码失败，或被按 GBK 写回去把文件写坏
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def save(path, data):
+    # 先写临时文件再原子替换：中途出错不会留下被截断的半个 JSON（桌面端会因此读不出插件配置）
+    tmp = Path(path + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    if os.path.exists(path):
+        # 沿用原文件的权限位（脚本前面 umask 077，新建的临时文件默认是 0600）
+        os.chmod(tmp, os.stat(path).st_mode & 0o777)
+    os.replace(tmp, path)
+
+
 p = home + "/.zcode/cli/plugins/known_marketplaces.json"
-d = json.load(open(p))
+d = load(p)
 d["marketplaces"] = [m for m in d.get("marketplaces", []) if m.get("id") != "dev-task-notify-local"]
 d["marketplaces"].append({
     "id": "dev-task-notify-local",
@@ -472,10 +493,10 @@ d["marketplaces"].append({
     "description": "task-notify：ZCode 任务结束推送到手机 ZCode Remote",
     "addedAt": now, "lastUpdated": now, "pluginCount": 1, "cacheTransactionId": txn,
 })
-json.dump(d, open(p, "w"), ensure_ascii=False, indent=1)
+save(p, d)
 
 p = home + "/.zcode/cli/plugins/installed_plugins.json"
-d = json.load(open(p))
+d = load(p)
 d["plugins"] = [x for x in d.get("plugins", []) if x.get("id") != pid]
 d["plugins"].append({
     "id": pid, "name": "task-notify", "marketplace": "dev-task-notify-local",
@@ -483,12 +504,12 @@ d["plugins"].append({
     "installedAt": now, "updatedAt": now, "scope": "user",
     "source": "./task-notify", "cacheTransactionId": txn,
 })
-json.dump(d, open(p, "w"), ensure_ascii=False, indent=1)
+save(p, d)
 
 p = home + "/.zcode/cli/config.json"
-d = json.load(open(p))
+d = load(p)
 d.setdefault("plugins", {}).setdefault("enabledPlugins", {})[pid] = True
-json.dump(d, open(p, "w"), ensure_ascii=False, indent=1)
+save(p, d)
 print("插件已注册并启用:", pid)
 PY
 

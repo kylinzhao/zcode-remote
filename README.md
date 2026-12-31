@@ -98,7 +98,8 @@ python3 scripts/quota-qr.py        # 生成并打开二维码页面（依赖：p
 ```
 
 手机 App → 主页右上角「📊」→「＋」扫码导入。无法扫码时同一页面里有 JSON 文本可复制，
-到「＋」→「手动添加账号」把**整段 JSON 粘进任意一个输入框**即可导入（也可以只填单个 API Key）。
+到「＋」→「手动添加账号」把**整段 JSON 粘进任意一个输入框**即可导入（也可以只填单个 API Key；
+单个输入框最多 64 KB，再大只可能是误粘贴）。
 
 安全：凭据（API Key/JWT）只保存在手机应用私有目录，与实例链接同一安全模型，请勿外传；
 二维码页面用完即关。
@@ -133,7 +134,8 @@ WebSocket 的**流量形态**——任务流式执行时收包字节持续高位
 2. 电脑端安装（二选一）：
    - **手动（推荐，最安全）**：点「复制电脑端安装命令」（含 topic 与加密密钥，请当作
      密码保管，不要粘贴到聊天/工单等他人可见的地方），到**这台电脑**的终端粘贴运行
-     （脚本幂等，重复运行无害；安装后凭据文件 `~/.zcode/task-notify.conf` 权限为 0600）；
+     （需要 `bash` 与 `python3`；脚本幂等，重复运行无害，注册信息按 UTF-8 原子写入、
+     中途失败不会留下写坏的配置；安装后凭据文件 `~/.zcode/task-notify.conf` 权限为 0600）；
    - **让电脑端 Agent 代劳**：把下面的提示词发给那台电脑上的 ZCode——注意安装命令
      含加密密钥，经聊天转交等于让该会话知晓密钥，介意请走上面的手动方式：
 
@@ -162,15 +164,19 @@ macOS 版已支持通道二（App 进程常驻即订阅，关窗口/锁屏也能
 ## 安全设计
 
 - 仅接受 `https://` 实例；证书校验失败一律**阻止加载**（不提供「继续访问」）
-- 实例网址默认仅信任官方域 `zcode.z.ai`；其他域名需显式确认并在界面常驻警示，
+- 实例网址默认仅信任官方域 `zcode.z.ai`；其他域名在添加、编辑、换链接时都要显式确认
+  （Android / iOS / macOS 一致），打开时页面顶部常驻「非官方域名」警示条；
   WebView 主框架导航按域名白名单放行（实例同域 + 已知登录域），检测脚本与
   native bridge 只在实例自己的域生效
-- 禁用 WebView 文件访问；明文 HTTP 被拒绝
+- 禁用 WebView 文件访问；明文 HTTP 被拒绝；页面触发的下载只把 `https://` 地址交给
+  系统浏览器（`blob:` / `data:` / `intent:` 等一律不外送）
 - 凭据（实例绑定 URL、ntfy 主题与加密密钥、额度 API Key/JWT）静态加密保存：
   Android 用 Keystore AES-256-GCM 且 `allowBackup=false`（密钥不随备份走，换机恢复
   后密文不可解密，重新扫码即可）；iOS/macOS 用 Keychain 密钥 + CryptoKit 加密文件
   （密钥 ThisDeviceOnly 不随备份迁移）。旧明文文件首次启动自动迁移后删除
 - ntfy 推送端到端加密（详见「通道二」）：公共服只见密文；信封带认证标签，无法伪造
+- 自动添加实例的调试启动参数 `-ZCODE_AUTOPEN_URL` 只在 Debug 构建里生效，正式包不认
+- 电脑端导出脚本读取系统密钥库时按条目名直取 ZCode 自己的那一条，不枚举整个凭据库
 - 签名口令不入源码（从 local.properties/环境变量读取）
 
 ## 从源码构建
@@ -181,6 +187,10 @@ macOS 版已支持通道二（App 进程常驻即订阅，关窗口/锁屏也能
 ./gradlew assembleRelease
 # 产物：app/build/outputs/apk/release/app-release.apk
 ```
+
+仓库用 `.gitattributes` 把 `*.sh` 固定为 LF 行尾：Windows 上即使 git 配了
+`core.autocrlf=true`，打进 APK 的「电脑端安装命令」也不会带 `\r`（CRLF 的命令粘到
+bash 里无法运行）。
 
 零第三方依赖：UI 全部基于 `android.*` 平台控件实现（不引入 AndroidX/Material，
 构建仅需 Kotlin 标准库与 zxing core 纯 Java 解码库），APK 约 880KB。
@@ -228,8 +238,8 @@ SwiftUI 原生实现，功能与 Android 版对齐：
   mode，页面自动呈现桌面布局），并支持多窗口并排访问两台电脑；
   该能力同时做成每实例开关（"以桌面版网页加载"），iPhone 需要时也可打开；
 - **安全**：仅 https；WKWebView 不提供证书绕过；实例数据存 App 沙盒**加密 JSON**
-  （Keychain 密钥 + AES-GCM，旧明文文件自动迁移删除）；非官方域名需显式确认；
-  屏幕常亮开关；断连中文错误页 + 重试。
+  （Keychain 密钥 + AES-GCM，旧明文文件自动迁移删除）；非官方域名需显式确认，
+  Web 页顶部常驻警示；屏幕常亮开关；断连中文错误页 + 重试。
 
 ### 构建（需要一台装有 Xcode 的 Mac）
 
@@ -246,6 +256,9 @@ open ZCodeRemote.xcodeproj
 
 > 已在 CI 实测：iPhone 以移动 UA 加载；iPad 以 macOS Safari UA（PC 形式）加载，
 > `httpbin.org/user-agent` 回显截图见最近一次 `ios-build` 运行的 Artifacts。
+
+> 调试用：Debug 构建支持启动参数 `-ZCODE_AUTOPEN_URL <url>`（自动添加并打开一个实例，
+> 上面的 CI 截图就靠它）；正式包不响应该参数，避免绕过非官方域确认。
 
 > **行为提示**：只绑定了一个电脑时，打开 App 会直接进入该页面；页面右上角菜单第一项
 > 即「添加新实例」，添加后自动切换过去；左上返回随时回到实例列表。
@@ -267,6 +280,8 @@ open mac/build/ZCodeRemote.app
 
 - 最低系统 macOS 14.0；依赖仅 Command Line Tools（`swiftc` / `codesign`），
   不需要完整 Xcode，也没有 .xcodeproj / xcodegen——所有源码编译为单一目标；
+- `build-mac.sh` 不带 `-DDEBUG`，产物里没有 `-ZCODE_AUTOPEN_URL` 调试通道；本地调试
+  需要时在脚本的 `swiftc` 命令里加 `-DDEBUG`，分发用的包不要带；
 - **ad-hoc 签名本地分发**：不申请 Developer ID、不做公证。本机构建本机 `open` 直跑；
   把 `.app` 拷给别的 Mac 时若被 Gatekeeper 拦下，到「系统设置 → 隐私与安全性」
   点「仍要打开」放行；
@@ -314,7 +329,8 @@ Android 的前台服务，也绕开了 iOS 的 APNs 付费门槛）；⌘Q 退�
 | 下拉刷新 | 有（UIRefreshControl + 防误触） | 无（页面菜单「刷新」） |
 | 构建 / 分发 | 需 Xcode + xcodegen，免费签名 7 天有效 | **纯 swiftc + ad-hoc 签名**，CLT 即可，本地分发 |
 
-其余与 iOS 版一致：仅接受 `https://`、证书校验失败一律阻止加载、非官方域名需显式确认；
+其余与 iOS 版一致：仅接受 `https://`、证书校验失败一律阻止加载、非官方域名需显式确认
+（「＋」里粘贴链接、识别二维码截图同样先弹确认），Web 页顶部常驻警示；
 实例与账号数据存本机 `~/Library/Application Support/ZCodeRemote/` 下**加密 JSON**
 （密钥在 Keychain，旧明文文件首次启动自动迁移删除；mac ad-hoc 重编译可能弹一次
 钥匙串访问确认，点「始终允许」即可）；账号额度页（主页工具栏「📊」）

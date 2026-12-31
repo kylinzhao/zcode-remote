@@ -71,4 +71,11 @@ object TrustPolicy {
         val host = normalizeHost(url) ?: return false
         return THIRD_PARTY_LOGIN_HOSTS.any { host == it || host.endsWith(".$it") }
     }
+
+    /**
+     * 页面触发的下载能否交给系统浏览器：只放行 https（与导航同一口径，明文 http 一律拒绝）。
+     * blob:/data: 这类下载地址转出去没有意义，intent: 还会被外部应用当成可执行意图处理。
+     */
+    fun isDownloadAllowed(url: String): Boolean =
+        parse(url)?.scheme?.lowercase(Locale.ROOT) == "https"
 }

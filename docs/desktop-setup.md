@@ -51,7 +51,9 @@ ZCode（其余由 agent 代劳；注意安装命令含加密密钥，经聊天�
    - 写入插件到 `~/.zcode/cli/plugins/cache/dev-task-notify-local/task-notify/`
      （含 Stop hook，源码见本仓库 `desktop-hook/`）；
    - 把 topic 与加密密钥写进 `~/.zcode/task-notify.conf`（权限 0600，仅本人可读写）；
-   - 在 `~/.zcode/cli/plugins/installed_plugins.json` 注册插件（幂等，重复运行无害）；
+   - 在 `known_marketplaces.json` / `installed_plugins.json` 注册市场与插件，并在
+     `config.json` 里启用（三处都按 UTF-8 原子写入，中途失败不会留下写坏的配置；
+     幂等，重复运行无害）；
 3. **重启电脑端 ZCode 桌面端**——插件在启动时加载，不重启不生效；
 4. **验证**：终端运行
    ```bash
@@ -84,6 +86,11 @@ EOF
 ### 常见问题
 
 - **装完没反应？** 九成是没重启 ZCode 桌面端。
+- **Windows 上重启后 ZCode 报配置解析失败，或配置里的中文乱了？** 旧版安装命令在没开
+  Python UTF-8 模式（`PYTHONUTF8`）的中文 Windows 上会按 GBK 读写这几个 JSON。在手机上
+  重新「复制电脑端安装命令」（现已显式按 UTF-8 读写）再运行一次即可；若重跑时报
+  `UnicodeDecodeError`，说明有一个文件已被旧脚本按 GBK 写坏：用编辑器（如 VS Code）
+  「通过编码重新打开 → GBK」再「通过编码保存 → UTF-8」转回来，然后重跑。
 - **收到的频率？** hook 默认 60 秒限流（交互式连续短回复只推一条，避免轰炸）；
   环境变量 `ZCODE_TASK_NOTIFY_MIN_GAP=0` 可关闭限流。
 - **隐私？** 推送经公共服务 ntfy.sh 中转（免费、无需注册）。默认配置下内容**端到端

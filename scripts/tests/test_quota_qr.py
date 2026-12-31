@@ -6,9 +6,11 @@
 """
 import base64
 import contextlib
+import ctypes
 import importlib.util
 import io
 import os
+import sys
 import tempfile
 import unittest
 from hashlib import sha256
@@ -61,7 +63,7 @@ class QuotaQrDecryptTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         patchers = [
             mock.patch.object(quota_qr, "LIVE_CREDS", Path(self.tmp.name) / "credentials.json"),
-            mock.patch.object(quota_qr, "_os_keyring_keys", lambda direct_only: iter(())),
+            mock.patch.object(quota_qr, "_os_keyring_keys", lambda: iter(())),
         ]
         for p in patchers:
             p.start()
@@ -141,6 +143,73 @@ class QuotaQrDecryptTest(unittest.TestCase):
         creds_path = Path(self.tmp.name) / "credentials.json"
         expected = sha256(str(Path(os.path.abspath(creds_path))).encode()).hexdigest()
         self.assertEqual(quota_qr._keyring_account(creds_path), expected)
+
+    def test_keyring_accounts_primary_first_and_unique(self):
+        creds_path = Path(self.tmp.name) / "credentials.json"
+        accounts = quota_qr._keyring_accounts(creds_path)
+        # 首选是原生分隔符写法的哈希；候选之间不重复
+        self.assertEqual(accounts[0], quota_qr._keyring_account(creds_path))
+        self.assertEqual(len(accounts), len(set(accounts)))
+
+
+@unittest.skipIf(sys.platform != "win32", "仅 Windows 有凭据管理器")
+class WindowsKeyringTest(unittest.TestCase):
+    """Windows 凭据管理器只按条目名直读：不枚举，读的条目名必须都是 ZCode 自己的。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.object(quota_qr, "LIVE_CREDS", Path(self.tmp.name) / "credentials.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _run(self, fake):
+        with mock.patch.object(ctypes, "WinDLL", lambda *args, **kwargs: fake):
+            return list(quota_qr._windows_keyring_keys())
+
+    def test_never_enumerates_and_reads_only_named_entries(self):
+        # 只声明 CredReadW/CredFree：代码若去碰 CredEnumerateW 会直接 AttributeError
+        fake = mock.Mock(spec=["CredReadW", "CredFree"])
+        fake.CredReadW.return_value = 0  # 条目不存在
+        self.assertEqual(self._run(fake), [])
+        targets = [call.args[0] for call in fake.CredReadW.call_args_list]
+        self.assertEqual(targets, [f"{a}.{quota_qr.KEYRING_SERVICE}" for a in quota_qr._keyring_accounts()])
+        fake.CredFree.assert_not_called()
+
+    def test_reads_key_blob_from_named_entry(self):
+        from ctypes import wintypes
+
+        key = sha256(_synthetic("win-keyring").encode()).digest()
+        # keyring-rs 在 Windows 上的存法：UTF-16 存放的 43 字符 base64url
+        blob = _b64(key).encode("utf-16-le")
+
+        class CredentialW(ctypes.Structure):
+            _fields_ = [
+                ("Flags", wintypes.DWORD), ("Type", wintypes.DWORD),
+                ("TargetName", wintypes.LPWSTR), ("Comment", wintypes.LPWSTR),
+                ("LastWritten", wintypes.FILETIME), ("CredentialBlobSize", wintypes.DWORD),
+                ("CredentialBlob", ctypes.POINTER(ctypes.c_ubyte)), ("Persist", wintypes.DWORD),
+                ("AttributeCount", wintypes.DWORD), ("Attributes", ctypes.c_void_p),
+                ("TargetAlias", wintypes.LPWSTR), ("UserName", wintypes.LPWSTR),
+            ]
+
+        buffer = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob)
+        entry = CredentialW(CredentialBlobSize=len(blob), CredentialBlob=buffer)
+        want = f"{quota_qr._keyring_account()}.{quota_qr.KEYRING_SERVICE}"
+        targets = []
+
+        def read(target, kind, flags, out):
+            targets.append(target)
+            if target != want:
+                return 0
+            # 填写出参：*out = &entry
+            ctypes.cast(out, ctypes.POINTER(ctypes.POINTER(CredentialW)))[0] = ctypes.pointer(entry)
+            return 1
+
+        fake = mock.Mock(spec=["CredReadW", "CredFree"])
+        fake.CredReadW.side_effect = read
+        self.assertEqual(self._run(fake), [key])
+        self.assertEqual(targets[0], want)
 
 
 if __name__ == "__main__":

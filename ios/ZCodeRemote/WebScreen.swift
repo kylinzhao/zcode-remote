@@ -68,6 +68,16 @@ private struct WebViewContainer: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // 非官方域常驻警示条（与 Android WebActivity 的 tv_banner 同构）：仿冒站拿不到注入脚本
+            // 与 handler，但用户在页面里输入凭据之前，得一眼看得出这不是官方域
+            if !Urls.isOfficial(instance.url) {
+                Label("非官方域名 · 警惕仿冒登录页", systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                    .background(Color.red)
+            }
             if loading {
                 ProgressView(value: progress)
                     .progressViewStyle(.linear)

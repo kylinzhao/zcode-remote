@@ -118,6 +118,8 @@ def _open_v2(value: str) -> str:
             return _open(payload, key)
     raise CredentialKeyUnavailable(
         f"enc:v2（{source}）凭据取不到匹配的密钥——请在运行 ZCode 桌面端的同一用户下执行"
+        + ("；可在 PowerShell 执行 cmdkey /list | findstr ZCode 核对凭据条目是否存在"
+           if sys.platform == "win32" else "")
     )
 
 
@@ -136,13 +138,23 @@ def _v2_keys(source: str) -> Iterator[bytes]:
         if 32 <= len(text.encode("utf-8")) <= 4096:
             yield sha256(text.encode()).digest()
         return
-    yield from _os_keyring_keys(direct_only=True)
-    yield from _os_keyring_keys(direct_only=False)
+    yield from _os_keyring_keys()
+
+
+def _keyring_accounts(creds_path: Path = LIVE_CREDS) -> list[str]:
+    """密钥库条目名候选（去重保序）：桌面端按 credentials.json 路径的哈希命名条目，路径写法若与
+    本机 Path 的规范化结果有出入（分隔符风格、盘符大小写），哈希就对不上——这几种写法各算一份。
+    代价只是多几次按条目名直读，不需要去枚举密钥库里的其他条目。"""
+    absolute = str(Path(os.path.abspath(creds_path)))
+    forms = [absolute, absolute.replace("\\", "/")]
+    if os.name == "nt":
+        forms.append(absolute[:1].lower() + absolute[1:])
+    return list(dict.fromkeys(sha256(f.encode()).hexdigest() for f in forms))
 
 
 def _keyring_account(creds_path: Path = LIVE_CREDS) -> str:
     """密钥库条目名里的 account：sha256(credentials.json 绝对路径).hex，路径为平台原生分隔符。"""
-    return sha256(str(Path(os.path.abspath(creds_path))).encode()).hexdigest()
+    return _keyring_accounts(creds_path)[0]
 
 
 def _keys_from_stored_secret(secret: str) -> Iterator[bytes]:
@@ -151,35 +163,40 @@ def _keys_from_stored_secret(secret: str) -> Iterator[bytes]:
         yield urlsafe_b64decode(stored + "=")
 
 
-def _os_keyring_keys(direct_only: bool) -> Iterator[bytes]:
-    """系统密钥库里的 ZCode 凭据密钥（条目名 = <account>.<service>，只读这一类条目）。"""
+def _os_keyring_keys() -> Iterator[bytes]:
+    """系统密钥库里的 ZCode 凭据密钥：只按条目名直读（最小权限），不枚举密钥库里的其他条目。"""
     if sys.platform == "win32":
-        yield from _windows_keyring_keys(direct_only)
+        yield from _windows_keyring_keys()
         return
-    if sys.platform == "darwin":
-        # macOS 钥匙串：security find-generic-password 只输出该项的密码，参数逐个传入、不经 shell
-        try:
-            out = subprocess.run(
-                ["security", "find-generic-password", "-s", KEYRING_SERVICE, "-a", _keyring_account(), "-w"],
-                capture_output=True, text=True, check=False,
-            )
-        except OSError:
-            return
-    else:
-        # Linux Secret Service 的 libsecret 命令行（没装时安静跳过）
-        try:
-            out = subprocess.run(
-                ["secret-tool", "lookup", "service", KEYRING_SERVICE, "username", _keyring_account()],
-                capture_output=True, text=True, check=False,
-            )
-        except OSError:
-            return
-    if out.returncode == 0:
-        yield from _keys_from_stored_secret(out.stdout)
+    for account in _keyring_accounts():
+        if sys.platform == "darwin":
+            # macOS 钥匙串：security find-generic-password 只输出该项的密码，参数逐个传入、不经 shell
+            try:
+                out = subprocess.run(
+                    ["security", "find-generic-password", "-s", KEYRING_SERVICE, "-a", account, "-w"],
+                    capture_output=True, text=True, check=False,
+                )
+            except OSError:
+                return
+        else:
+            # Linux Secret Service 的 libsecret 命令行（没装时安静跳过）
+            try:
+                out = subprocess.run(
+                    ["secret-tool", "lookup", "service", KEYRING_SERVICE, "username", account],
+                    capture_output=True, text=True, check=False,
+                )
+            except OSError:
+                return
+        if out.returncode == 0:
+            yield from _keys_from_stored_secret(out.stdout)
 
 
-def _windows_keyring_keys(direct_only: bool) -> Iterator[bytes]:
-    """Windows 凭据管理器（keyring-rs 同一存法）：先按条目名直读，必要时再枚举同一 service 的条目。"""
+def _windows_keyring_keys() -> Iterator[bytes]:
+    """Windows 凭据管理器（keyring-rs 同一存法）：按条目名逐个 CredReadW 直读。
+
+    不走 CredEnumerateW：枚举会把当前用户的全部凭据条目读进本进程，而本脚本只需要 ZCode
+    自己的那几条；按候选条目名直读同样够用，也免得被安全软件当成「凭据转储」行为拦下。
+    """
     import ctypes
     from ctypes import wintypes
 
@@ -193,31 +210,15 @@ def _windows_keyring_keys(direct_only: bool) -> Iterator[bytes]:
             ("TargetAlias", wintypes.LPWSTR), ("UserName", wintypes.LPWSTR),
         ]
 
-    cred_ptr = ctypes.POINTER(ctypes.POINTER(CREDENTIALW))  # PCREDENTIALW*（也是返回的条目数组类型）
-    cred_ptr_ref = ctypes.POINTER(cred_ptr)  # PCREDENTIALW**（CredEnumerateW 的出参）
+    cred_ptr = ctypes.POINTER(ctypes.POINTER(CREDENTIALW))  # PCREDENTIALW*（CredReadW 的出参）
     advapi = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
     advapi.CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, cred_ptr]
     advapi.CredReadW.restype = wintypes.BOOL
-    advapi.CredEnumerateW.argtypes = [
-        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), cred_ptr_ref,
-    ]
-    advapi.CredEnumerateW.restype = wintypes.BOOL
     advapi.CredFree.argtypes = [ctypes.c_void_p]
 
-    targets = [f"{_keyring_account()}.{KEYRING_SERVICE}"]
-    if not direct_only:
-        count, creds = wintypes.DWORD(0), cred_ptr()
-        if advapi.CredEnumerateW(None, 0, ctypes.byref(count), ctypes.byref(creds)):
-            try:
-                targets += [
-                    creds[i].contents.TargetName for i in range(count.value)
-                    if (creds[i].contents.TargetName or "").endswith(f".{KEYRING_SERVICE}")
-                ]
-            finally:
-                advapi.CredFree(creds)
-    for target in dict.fromkeys(targets):
+    for account in _keyring_accounts():
         entry = ctypes.POINTER(CREDENTIALW)()
-        if not advapi.CredReadW(target, 1, 0, ctypes.byref(entry)):
+        if not advapi.CredReadW(f"{account}.{KEYRING_SERVICE}", 1, 0, ctypes.byref(entry)):
             continue
         try:
             size = entry.contents.CredentialBlobSize

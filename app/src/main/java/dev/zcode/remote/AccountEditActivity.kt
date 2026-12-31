@@ -57,6 +57,15 @@ class AccountEditActivity : Activity() {
     private fun save() {
         val key = binding.inputKey.text?.toString()?.trim().orEmpty()
         val jwt = binding.inputJwt.text?.toString()?.trim().orEmpty()
+        // 超长输入不解析也不入库：既不拿去当 JSON 解析，也不当成单个凭据存下来
+        if (key.length > QuotaImport.MAX_INPUT_CHARS || jwt.length > QuotaImport.MAX_INPUT_CHARS) {
+            Toast.makeText(
+                this,
+                getString(R.string.quota_input_too_long, QuotaImport.MAX_INPUT_CHARS / 1024),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
         // 导出页面底部那段 JSON 也可以整段粘进任意一个凭据输入框（文档承诺的「无法扫码」路径）：
         // 识别为导入载荷就按扫码导入处理，而不是把整段 JSON 当成 key 存下去
         val pasted = QuotaImport.parse(key) ?: QuotaImport.parse(jwt)

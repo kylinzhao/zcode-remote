@@ -285,7 +285,13 @@ class WebActivity : Activity() {
             }
         }
         web.setDownloadListener { url, _, _, _, _ ->
-            if (url.isNotBlank()) openExternally(url)
+            // 只把 https 下载交给系统浏览器：blob:/data:/intent: 等地址外送没有意义，
+            // intent: 还会被外部应用当成可执行意图处理（与导航策略同一口径）
+            if (TrustPolicy.isDownloadAllowed(url)) {
+                openExternally(url)
+            } else if (url.isNotBlank()) {
+                Toast.makeText(this, R.string.toast_not_supported, Toast.LENGTH_SHORT).show()
+            }
         }
         web.webChromeClient = object : android.webkit.WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {

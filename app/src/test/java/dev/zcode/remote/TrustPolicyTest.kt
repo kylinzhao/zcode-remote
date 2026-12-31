@@ -155,4 +155,18 @@ class TrustPolicyTest {
         assertFalse(TrustPolicy.isThirdPartyLogin("https://accounts.google.com.evil.com/"))
         assertFalse(TrustPolicy.isThirdPartyLogin("not a url"))
     }
+
+    @Test
+    fun download_only_https_handed_to_browser() {
+        assertTrue(TrustPolicy.isDownloadAllowed("https://zcode.z.ai/remote/export.zip"))
+        assertTrue(TrustPolicy.isDownloadAllowed("HTTPS://example.com/file"))
+        // 明文、页面内生成物、可执行意图一律不外送
+        assertFalse(TrustPolicy.isDownloadAllowed("http://example.com/file.zip"))
+        assertFalse(TrustPolicy.isDownloadAllowed("blob:https://zcode.z.ai/6f1c2a30-1111"))
+        assertFalse(TrustPolicy.isDownloadAllowed("data:text/plain;charset=utf-8,hello"))
+        assertFalse(TrustPolicy.isDownloadAllowed("intent://x/#Intent;scheme=https;end"))
+        assertFalse(TrustPolicy.isDownloadAllowed("file:///sdcard/a.apk"))
+        assertFalse(TrustPolicy.isDownloadAllowed(""))
+        assertFalse(TrustPolicy.isDownloadAllowed("not a url"))
+    }
 }

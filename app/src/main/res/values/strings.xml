@@ -130,6 +130,7 @@
     <string name="quota_field_proj">项目 ID（企业席位，可选）</string>
     <string name="quota_proj_hint">proj_xxxx</string>
     <string name="quota_need_credential">API Key 和 JWT 至少填一个</string>
+    <string name="quota_input_too_long">内容过长（超过 %1$d KB）：请确认粘贴的是单个凭据，或导出页面底部那段账号 JSON</string>
     <string name="quota_security_note">凭据仅保存在本机应用私有目录，请勿外传。</string>
     <string name="scan_hint_accounts">对准电脑端导出的账号二维码</string>
     <string name="scan_invalid_account">二维码里没有账号信息：%1$s</string>

@@ -3,6 +3,7 @@ package dev.zcode.remote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 额度账号导入载荷（desktop-hook 之外唯一的手动导入路径：扫码与整段 JSON 粘贴共用）。 */
@@ -49,6 +50,17 @@ class QuotaImportTest {
         assertNull(QuotaImport.parse(fakeKey))
         assertNull(QuotaImport.parse(fakeJwt))
         assertNull(QuotaImport.parse("not json at all"))
+    }
+
+    @Test
+    fun oversized_input_rejected() {
+        // 超过上限的输入直接拒绝，不进入 JSON 解析
+        val huge = """{"v":1,"accounts":[{"n":"omega","jwt":"${"x".repeat(QuotaImport.MAX_INPUT_CHARS)}"}]}"""
+        assertTrue(huge.length > QuotaImport.MAX_INPUT_CHARS)
+        assertNull(QuotaImport.parse(huge))
+        // 不超限的合法载荷照常解析（多出来的未知字段被忽略）
+        val fits = """{"v":1,"accounts":[{"n":"delta","jwt":"$fakeJwt","pad":"${"x".repeat(1000)}"}]}"""
+        assertEquals(1, QuotaImport.parse(fits)!!.size)
     }
 
     @Test

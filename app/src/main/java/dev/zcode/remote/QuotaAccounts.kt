@@ -115,7 +115,11 @@ object QuotaAccountStore {
  */
 object QuotaImport {
 
+    /** 输入上限：二维码载荷最多几 KB、导出的账号 JSON 几十 KB，再大只可能是误粘贴。 */
+    const val MAX_INPUT_CHARS = 64 * 1024
+
     fun parse(text: String): List<LlmAccount>? {
+        if (text.length > MAX_INPUT_CHARS) return null
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
         return runCatching {
