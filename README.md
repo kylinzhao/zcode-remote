@@ -25,11 +25,15 @@
 
 ## 安装
 
-1. 把 `dist/ZCodeRemote-v1.6.0-release.apk` 传到手机（微信文件传输助手 / AirAndroid / 数据线均可）；
+1. 把 `dist/ZCodeRemote-v1.9.1-release.apk` 传到手机（微信文件传输助手 / AirAndroid / 数据线均可）；
 2. 点击安装（需允许「安装未知来源应用」）；
-3. 打开 ZCode Remote，点右下角「＋」添加第一台电脑。
+3. 打开 ZCode Remote，点右上角「＋」添加第一台电脑。
 
-要求：Android 8.0（API 26）及以上。
+要求：Android 8.0（API 26）及以上。`dist/` 里同时保留着旧版本（v1.6.0、v1.9.0）。
+注意：本分支的发布包用分支维护者自己的密钥签名（`CN=ZCode Remote, O=cafeemand`），
+与上游 v1.9.0 及更早版本的签名不同——手机上装过旧版时无法覆盖安装，需先卸载再装
+（实例与账号数据会清空，重新扫码即可）。macOS 的 `.dmg` 需在 Mac 上构建，`dist/` 里
+仍是上游的 v1.9.0。
 
 **发给别人用？** 电脑端基本零配置（扫码即用）；可选的任务结束推送通道需要在那台电脑跑一条
 安装命令，见 [docs/desktop-setup.md](docs/desktop-setup.md)。
