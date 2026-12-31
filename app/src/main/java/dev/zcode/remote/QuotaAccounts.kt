@@ -24,32 +24,57 @@ data class LlmAccount(
 
 object QuotaAccountStore {
     private const val PREFS = "quota_accounts"
-    private const val KEY = "list"
+    /** 当前格式：SecurePrefs 加密信封。 */
+    private const val KEY_ENC = "list_enc"
+    /** 旧版明文 JSON（迁移后删除）。 */
+    private const val KEY_LEGACY = "list"
 
     fun load(context: Context): MutableList<LlmAccount> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-            ?: return mutableListOf()
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                LlmAccount(
-                    id = o.getString("id"),
-                    name = o.getString("name"),
-                    apiKey = o.optString("apiKey").takeIf { it.isNotEmpty() },
-                    jwt = o.optString("jwt").takeIf { it.isNotEmpty() },
-                    teamKey = o.optString("teamKey").takeIf { it.isNotEmpty() },
-                    teamOrg = o.optString("teamOrg").takeIf { it.isNotEmpty() },
-                    teamProj = o.optString("teamProj").takeIf { it.isNotEmpty() },
-                    overviewJson = o.optString("overviewJson").takeIf { it.isNotEmpty() },
-                    lastRefreshAt = o.optLong("lastRefreshAt", 0L),
-                    lastError = o.optString("lastError").takeIf { it.isNotEmpty() },
-                )
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.getString(KEY_ENC, null)?.let { envelope ->
+            val raw = SecurePrefs.decrypt(envelope) ?: return mutableListOf()
+            return parse(raw)
+        }
+        // 旧版明文一次性迁移：解析 → 加密重写 → 删除明文（迁移失败保留原状，见 InstanceStore）
+        val legacy = prefs.getString(KEY_LEGACY, null) ?: return mutableListOf()
+        val list = parse(legacy)
+        if (list.isNotEmpty()) {
+            SecurePrefs.encrypt(serialize(list))?.let { enc ->
+                prefs.edit().putString(KEY_ENC, enc).remove(KEY_LEGACY).apply()
             }
-        }.getOrDefault(emptyList()).toMutableList()
+        } else {
+            prefs.edit().remove(KEY_LEGACY).apply()
+        }
+        return list
     }
 
     fun save(context: Context, list: List<LlmAccount>) {
+        // 加密失败不落盘：绝不回退明文写入
+        val enc = SecurePrefs.encrypt(serialize(list)) ?: return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_ENC, enc).remove(KEY_LEGACY).apply()
+    }
+
+    private fun parse(raw: String): MutableList<LlmAccount> = runCatching {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            LlmAccount(
+                id = o.getString("id"),
+                name = o.getString("name"),
+                apiKey = o.optString("apiKey").takeIf { it.isNotEmpty() },
+                jwt = o.optString("jwt").takeIf { it.isNotEmpty() },
+                teamKey = o.optString("teamKey").takeIf { it.isNotEmpty() },
+                teamOrg = o.optString("teamOrg").takeIf { it.isNotEmpty() },
+                teamProj = o.optString("teamProj").takeIf { it.isNotEmpty() },
+                overviewJson = o.optString("overviewJson").takeIf { it.isNotEmpty() },
+                lastRefreshAt = o.optLong("lastRefreshAt", 0L),
+                lastError = o.optString("lastError").takeIf { it.isNotEmpty() },
+            )
+        }
+    }.getOrDefault(emptyList()).toMutableList()
+
+    private fun serialize(list: List<LlmAccount>): String {
         val arr = JSONArray()
         list.forEach { a ->
             arr.put(
@@ -68,8 +93,7 @@ object QuotaAccountStore {
                     }
             )
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY, arr.toString()).apply()
+        return arr.toString()
     }
 
     fun upsert(context: Context, account: LlmAccount) {
@@ -91,7 +115,11 @@ object QuotaAccountStore {
  */
 object QuotaImport {
 
+    /** 输入上限：二维码载荷最多几 KB、导出的账号 JSON 几十 KB，再大只可能是误粘贴。 */
+    const val MAX_INPUT_CHARS = 64 * 1024
+
     fun parse(text: String): List<LlmAccount>? {
+        if (text.length > MAX_INPUT_CHARS) return null
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
         return runCatching {

@@ -56,6 +56,19 @@
             android:src="@drawable/ic_more_vert" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/tv_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/danger_c"
+        android:gravity="center"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="4dp"
+        android:text="@string/web_unofficial_banner"
+        android:textColor="@android:color/white"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
     <ProgressBar
         android:id="@+id/progress"
         style="@android:style/Widget.Material.ProgressBar.Horizontal"
@@ -140,6 +153,17 @@
                 android:minWidth="140dp"
                 android:text="@string/btn_retry"
                 android:textColor="@android:color/white" />
+
+            <Button
+                android:id="@+id/btn_rebind"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_btn_primary"
+                android:minWidth="140dp"
+                android:text="@string/btn_rebind_scan"
+                android:textColor="@android:color/white"
+                android:visibility="gone" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

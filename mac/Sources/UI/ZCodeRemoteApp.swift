@@ -3,10 +3,16 @@ import SwiftUI
 @main
 struct ZCodeRemoteApp: App {
     /// CI/调试入口：`-ZCODE_AUTOPEN_URL <url>` 启动参数可自动添加并打开一个实例。
+    /// 只在 Debug 构建里认这个参数：它绕过「非官方域保存确认」，正式包里不能被别的进程用
+    /// `open --args` 塞进一个仿冒域名的实例（build-mac.sh 不带 -DDEBUG，产物里该通道关闭）。
     @State private var autoOpenURL: String? = {
+        #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         guard let idx = args.firstIndex(of: "-ZCODE_AUTOPEN_URL"), idx + 1 < args.count else { return nil }
         return args[idx + 1]
+        #else
+        return nil
+        #endif
     }()
     @Environment(\.scenePhase) private var scenePhase
 

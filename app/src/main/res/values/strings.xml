@@ -43,19 +43,20 @@
 
     <string name="field_topic">任务结束提醒（ntfy 主题）</string>
     <string name="field_topic_hint">留空 = 不启用</string>
-    <string name="field_topic_helper">生成主题 → 复制安装命令 → 在这台电脑的终端运行一次（需重启电脑端 ZCode 生效）。锁屏/进程被杀也能收到推送。</string>
+    <string name="field_topic_helper">生成主题（自动附带端到端加密密钥）→ 复制安装命令 → 在这台电脑的终端运行一次（需重启电脑端 ZCode 生效）。锁屏/进程被杀也能收到；旧版未加密主题只显示固定提醒文案，建议重新生成升级。</string>
     <string name="btn_gen_topic">生成</string>
     <string name="btn_copy_install">复制电脑端安装命令</string>
     <string name="topic_invalid">主题只允许字母、数字、- 和 _（1-64 位）</string>
+    <string name="topic_duplicate">该主题已被其他实例使用</string>
     <string name="topic_needed">先填写或生成主题，再复制安装命令</string>
-    <string name="install_copied">安装命令已复制：粘贴到这台电脑的终端运行</string>
+    <string name="install_copied">安装命令已复制（含加密密钥，请当作密码保管）：粘贴到这台电脑的终端运行</string>
     <string name="listen_channel">任务提醒监听</string>
     <string name="listen_channel_desc">保持与 ntfy 的连接以接收任务结束推送</string>
     <string name="listen_notif_title">ZCode Remote 正在监听任务提醒</string>
     <string name="listen_notif_text">点此可随时关闭通知（不影响监听）</string>
 
     <string name="delete_confirm_title">删除实例</string>
-    <string name="delete_confirm_msg">确定删除「%1$s」吗？仅删除手机上的入口，不影响电脑端。</string>
+    <string name="delete_confirm_msg">确定删除「%1$s」吗？仅删除手机上的入口，不影响电脑端。若配置了 ntfy 推送：公共服无法吊销主题（消息约 12 小时过期），介意可在电脑端卸载插件。</string>
 
     <string name="copied">已复制链接</string>
     <string name="invalid_url">网址无效：需要 https:// 开头的完整链接</string>
@@ -70,6 +71,8 @@
     <string name="error_network">网络连接失败。请检查手机网络，并确认电脑端 ZCode 正在运行、远程访问已开启。</string>
     <string name="error_ssl">证书校验失败，已阻止加载。</string>
     <string name="error_http">服务返回了错误（HTTP %1$d）。</string>
+    <string name="error_link_dead_title">链接已失效</string>
+    <string name="error_link_dead">这是桌面端 v4 之前的旧版远程链接，官方已停用（HTTP 404）。\n请在电脑端 ZCode「远程访问」重新生成二维码，再点下方按钮扫码绑定；实例名称与提醒设置都会保留。</string>
     <string name="btn_retry">重试</string>
     <string name="webview_loading">正在连接…</string>
 
@@ -78,8 +81,24 @@
     <string name="notif_channel_desc">电脑端 ZCode 任务结束提醒</string>
     <string name="notif_title">ZCode 任务已结束</string>
     <string name="notif_text">「%1$s」的任务执行完毕，点击查看</string>
+    <string name="notif_text_unencrypted">「%1$s」任务已结束（未加密推送，编辑实例重新生成主题可升级加密）</string>
     <string name="notif_title_interrupted">ZCode 任务异常中断</string>
     <string name="notif_text_interrupted">「%1$s」执行中与电脑的连接断开，任务状态请打开确认</string>
+    <!-- 域名信任 -->
+    <string name="edit_unofficial_warning">⚠ 该网址不是 ZCode 官方域名（zcode.z.ai）。仿冒页面可能借「ZCode 登录」窃取凭据，请核对域名。</string>
+    <string name="qr_legacy_format">⚠ 检测到旧版链接格式（含 hash/t）。桌面端 v4 已弃用该格式，请在电脑端「远程访问」重新生成二维码。</string>
+    <string name="qr_v4_with_sid">已识别 v4 链接：设备「%1$s」 · 桌面端 %2$s</string>
+    <string name="qr_v4_with_sid_min">已识别 v4 链接（含设备会话）</string>
+    <string name="qr_v4_no_sid">链接未含设备会话（sid）：打开后将显示扫码配对页，需在电脑端重新生成或从设备列表选择</string>
+    <string name="qr_legacy_path">⚠ 这是旧版链接。桌面端 v4 起远程入口改为 /remote/v4，旧版链接打开会 404；请在电脑端「远程访问」重新生成二维码后扫码绑定。</string>
+    <string name="confirm_unofficial_title">添加非官方域名？</string>
+    <string name="confirm_unofficial_msg">「%1$s」不是 ZCode 官方域名（zcode.z.ai）。该页面可能仿冒 ZCode 登录页窃取凭据，仅在你确认域名可信时继续。</string>
+    <string name="confirm_unofficial_ok">仍要添加</string>
+    <string name="web_unofficial_banner">非官方域名 · 警惕仿冒登录页</string>
+    <string name="nav_external_title">打开外部链接？</string>
+    <string name="nav_external_msg">该链接不属于此实例的域名：\n%1$s\n\n要在浏览器中打开吗？</string>
+    <string name="nav_external_ok">在浏览器打开</string>
+    <string name="nav_external_login_note">这是第三方登录授权页：在浏览器里登录后，登录态不会同步回本 App。请回到上一页，改用手机号或邮箱登录（须与电脑端同一账号）。</string>
     <!-- 账号额度 -->
     <string name="quota_title">账号额度</string>
     <string name="quota_refresh_all">全部刷新</string>
@@ -87,9 +106,10 @@
     <string name="quota_add_manual">手动添加账号</string>
     <string name="quota_edit_title">编辑账号</string>
     <string name="quota_empty_title">还没有账号</string>
-    <string name="quota_empty_subtitle">在电脑端运行导出脚本生成账号二维码，用右上角「＋」扫码导入；或手动粘贴 API Key</string>
+    <string name="quota_empty_subtitle">在电脑端运行导出脚本生成账号二维码，用右上角「＋」扫码导入；或「手动添加账号」里粘贴导出的整段 JSON / 单个 API Key</string>
     <string name="quota_loading">正在查询额度…</string>
     <string name="quota_no_data">暂无数据，点右上角刷新</string>
+    <string name="quota_no_plan">查询成功：该账号当前没有生效中的套餐或额度</string>
     <string name="quota_refreshing">正在刷新，请稍候…</string>
     <string name="quota_expire">到期 %1$s</string>
     <string name="quota_refreshed_at">刷新于 %1$s</string>
@@ -102,7 +122,7 @@
     <string name="quota_name_hint">如：zhaofugui（Pro）</string>
     <string name="quota_field_key">coding-plan API Key</string>
     <string name="quota_key_hint">ZCode 凭证里的 coding-plan key，长期有效</string>
-    <string name="quota_key_helper">推荐用电脑端导出脚本 + 扫码导入；手动填 key 可在电脑端 ~/.zcode/v2/credentials.json 里找（名称含 coding-plan 的 api-key）。</string>
+    <string name="quota_key_helper">推荐用电脑端导出脚本 + 扫码导入；无法扫码时把导出页面底部的整段 JSON 粘进本页任意一个输入框即可。手动填 key 可在电脑端 ~/.zcode/v2/credentials.json 里找（名称含 coding-plan 的 api-key）。</string>
     <string name="quota_field_jwt">JWT（可选兜底）</string>
     <string name="quota_jwt_hint">zcodejwttoken，key 查不到时兜底</string>
     <string name="quota_field_org">组织 ID（企业席位，可选）</string>
@@ -110,6 +130,7 @@
     <string name="quota_field_proj">项目 ID（企业席位，可选）</string>
     <string name="quota_proj_hint">proj_xxxx</string>
     <string name="quota_need_credential">API Key 和 JWT 至少填一个</string>
+    <string name="quota_input_too_long">内容过长（超过 %1$d KB）：请确认粘贴的是单个凭据，或导出页面底部那段账号 JSON</string>
     <string name="quota_security_note">凭据仅保存在本机应用私有目录，请勿外传。</string>
     <string name="scan_hint_accounts">对准电脑端导出的账号二维码</string>
     <string name="scan_invalid_account">二维码里没有账号信息：%1$s</string>

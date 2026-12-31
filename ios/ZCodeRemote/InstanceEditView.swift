@@ -16,6 +16,9 @@ struct InstanceEditView: View {
     @State private var invalidTip: String?
     @State private var showingRebindScan = false
     @State private var scannedTip: String?
+    /// 非官方域保存确认
+    @State private var confirmingUnofficial = false
+    @State private var unofficialHost = ""
 
     init(existing: Instance?, suggestedURL: String? = nil, onSaved: ((Instance) -> Void)? = nil) {
         self.existing = existing
@@ -52,6 +55,12 @@ struct InstanceEditView: View {
                             .font(.footnote)
                             .foregroundStyle(.green)
                     }
+                    if !urlText.trimmingCharacters(in: .whitespaces).isEmpty,
+                       !Urls.isOfficial(urlText.trimmingCharacters(in: .whitespaces)) {
+                        Text("⚠ 该网址不是 ZCode 官方域名（\(Urls.officialHost)）。仿冒页面可能借「ZCode 登录」窃取凭据，请核对域名。")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
                 } header: {
                     Text("实例")
                 } footer: {
@@ -68,6 +77,14 @@ struct InstanceEditView: View {
             }
             .navigationTitle(existing == nil ? "添加实例" : "编辑实例")
             .navigationBarTitleDisplayMode(.inline)
+            .alert("添加非官方域名？", isPresented: $confirmingUnofficial) {
+                Button("仍要添加", role: .destructive) {
+                    if let url = Urls.sanitize(urlText) { doSave(url) }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("「\(unofficialHost)」不是 ZCode 官方域名（\(Urls.officialHost)）。该页面可能仿冒 ZCode 登录页窃取凭据，仅在你确认域名可信时继续。")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
@@ -92,6 +109,16 @@ struct InstanceEditView: View {
             invalidTip = "网址无效：需要 https:// 开头的完整链接"
             return
         }
+        // 非官方域：不静默保存，显式确认（防仿冒登录页借「粘贴→保存」入表）
+        if !Urls.isOfficial(url) {
+            unofficialHost = Urls.normalizeHost(url) ?? url
+            confirmingUnofficial = true
+            return
+        }
+        doSave(url)
+    }
+
+    private func doSave(_ url: String) {
         var instance = existing ?? Instance(
             id: UUID(), name: "", url: url, keepScreenOn: false,
             desktopMode: UIDevice.current.userInterfaceIdiom == .pad,

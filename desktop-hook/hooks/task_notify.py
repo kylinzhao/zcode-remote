@@ -11,23 +11,47 @@ last_assistant_message，兜底读本会话 rollout 流的最后一条模型回�
 无法完成、Error:/FAILED 等），命中则 ❌ 标签 + 正文加 ❌ 前缀，兜底文案改
 「任务执行失败」；识别是启发式的，宁漏勿误报。
 
-配置：~/.zcode/task-notify.conf 第一行 = topic（安装脚本写入）；
-      环境变量 ZCODE_TASK_NOTIFY_TOPIC 优先。
+配置：~/.zcode/task-notify.conf 0600；第一行 = topic，第二行 = 加密密钥（可选，
+      安装脚本写入）；环境变量 ZCODE_TASK_NOTIFY_TOPIC / ZCODE_TASK_NOTIFY_KEY 优先。
+安全模型：topic 是公共服上唯一的路由标识，知道即可订阅与投递；加密密钥与 topic
+      相互独立——内容端到端加密后才出电脑，知道 topic 只见密文；信封带认证标签，
+      不知道密钥无法伪造能通过手机端校验的推送。配置了密钥绝不降级明文。
 限流：默认 60s 内只推一条（过滤交互式连续短回复），ZCODE_TASK_NOTIFY_MIN_GAP 覆盖（0=关闭）。
 测试：python3 task_notify.py --test        成功样式
       python3 task_notify.py --test-fail   失败样式
 """
+import base64
+import hashlib
+import hmac
+import http.client
 import json
 import os
 import re
+import secrets
 import socket
 import sys
 import time
-import urllib.request
+from pathlib import Path
 
-CONF = os.path.expanduser("~/.zcode/task-notify.conf")
-STATE = os.path.expanduser("~/.zcode/task-notify.state")
+# 规范化为绝对路径并解析符号链接，防配置/状态文件被符号链接劫持
+CONF = os.path.realpath(os.path.expanduser("~/.zcode/task-notify.conf"))
+STATE = Path(os.path.realpath(os.path.expanduser("~/.zcode/task-notify.state")))
 SUMMARY_MAX = 100  # 推送正文截断长度
+
+# 发布目标固定为公共服务：协议 https、主机/路径写死为常量，不读环境/配置里的 URL，
+# 从根上排除「配置被改成内网地址」这类 SSRF 面。
+NTFY_HOST = "ntfy.sh"
+NTFY_PUBLISH_PATH = "/"
+
+# ---- 端到端加密（与手机端 NtfyCrypto.kt / NtfyCrypto.swift 逐位对齐）----
+_PREFIX = "zce1:"
+_VERSION = b"zce1"
+_LABEL_ENC = b"zcode-ntfy-v1-enc"
+_LABEL_MAC = b"zcode-ntfy-v1-mac"
+_KEY_BYTES = 32
+_NONCE_BYTES = 16
+_TAG_BYTES = 16
+_MAX_PLAINTEXT = 4096
 
 # 失败特征：行首锚定，避免「修复了测试失败的问题」这类成功回顾误报；
 # 失败词后紧跟「的问题/情况/原因」等回顾性宾语也不算。主语与失败词之间
@@ -62,11 +86,92 @@ def read_topic():
     return None
 
 
+def read_key():
+    """加密密钥：环境变量优先，否则 conf 第二个非注释行（旧配置无此行 = 明文模式）。"""
+    env = os.environ.get("ZCODE_TASK_NOTIFY_KEY", "").strip()
+    if env:
+        return env
+    try:
+        with open(CONF, encoding="utf-8") as f:
+            lines = [ln.strip() for ln in f if ln.strip() and not ln.strip().startswith("#")]
+        return lines[1] if len(lines) >= 2 else None
+    except OSError:
+        pass
+    return None
+
+
+def _b64url_decode(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def _mac_input(topic, nonce, ct):
+    return _VERSION + topic + b"\x00" + nonce + ct
+
+
+def _xor_keystream(enc_key, nonce, data):
+    """CTR 式 HMAC-SHA256 密钥流异或（块 i = HMAC(encKey, nonce+u32be(i))）。"""
+    out = bytearray(data)
+    counter = 0
+    offset = 0
+    while offset < len(out):
+        ks = _hmac(enc_key, nonce + counter.to_bytes(4, "big"))
+        n = min(len(ks), len(out) - offset)
+        for i in range(n):
+            out[offset + i] ^= ks[i]
+        offset += n
+        counter += 1
+    return bytes(out)
+
+
+def _hmac(key, data):
+    return hmac.new(key, data, hashlib.sha256).digest()
+
+
+def encrypt_envelope(key_b64, topic, plaintext):
+    """信封 = zce1 前缀 + base64url(nonce 密文 认证标签)；先加密后认证，topic 参与认证。"""
+    try:
+        key = _b64url_decode(key_b64)
+        if len(key) != _KEY_BYTES or not plaintext or len(plaintext) > _MAX_PLAINTEXT:
+            return None
+        nonce = secrets.token_bytes(_NONCE_BYTES)
+        enc_key = _hmac(key, _LABEL_ENC)
+        ct = _xor_keystream(enc_key, nonce, plaintext)
+        tag = _hmac(_hmac(key, _LABEL_MAC), _mac_input(topic.encode("utf-8"), nonce, ct))
+        raw = nonce + ct + tag[:_TAG_BYTES]
+        return _PREFIX + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    except Exception:
+        return None
+
+
+def decrypt_envelope(key_b64, topic, envelope):
+    """校验并解密信封；签名不符或格式异常返回 None（测试与跨端对齐用）。"""
+    try:
+        key = _b64url_decode(key_b64)
+        if len(key) != _KEY_BYTES or not envelope.startswith(_PREFIX):
+            return None
+        raw = _b64url_decode(envelope[len(_PREFIX):])
+        if len(raw) <= _NONCE_BYTES + _TAG_BYTES:
+            return None
+        nonce = raw[:_NONCE_BYTES]
+        tag = raw[-_TAG_BYTES:]
+        ct = raw[_NONCE_BYTES:-_TAG_BYTES]
+        if len(ct) > _MAX_PLAINTEXT:
+            return None
+        mac_key = _hmac(key, _LABEL_MAC)
+        expect = _hmac(mac_key, _mac_input(topic.encode("utf-8"), nonce, ct))[:_TAG_BYTES]
+        if not hmac.compare_digest(expect, tag):
+            return None
+        enc_key = _hmac(key, _LABEL_ENC)
+        return _xor_keystream(enc_key, nonce, ct)
+    except Exception:
+        return None
+
+
 def under_rate_limit(min_gap):
     if min_gap <= 0:
         return False
     try:
-        last = float(open(STATE, encoding="utf-8").read().strip())
+        last = float(Path(STATE).read_text(encoding="utf-8").strip())
         if time.time() - last < min_gap:
             return True
     except (OSError, ValueError):
@@ -76,8 +181,7 @@ def under_rate_limit(min_gap):
 
 def mark_pushed():
     try:
-        with open(STATE, "w", encoding="utf-8") as f:
-            f.write(str(time.time()))
+        Path(STATE).write_text(str(time.time()), encoding="utf-8")
     except OSError:
         pass
 
@@ -116,16 +220,30 @@ def summarize(lines):
 
 
 def last_rollout_text(session_id):
-    """rollout 兜底：~/.zcode/cli/rollout/model-io-sess_<id>.jsonl 的最后一条模型文本回复。
+    """rollout 兜底：本会话 rollout 文件里最后一条模型文本回复。
 
-    每行是一次完整模型请求（含 request 的大体积行）；只从文件尾倒序找 response.text。
+    会话 id 先经白名单校验（只允许字母/数字/_/-，天然排除路径分隔符与点点），
+    再仅用于和目录枚举出的文件名做精确相等比较；实际打开的路径经规范化 +
+    目录包含校验后才使用——不可信字符串全程不参与任何路径表达式。
     任何异常返回空，由调用方退回默认文案。
     """
     if not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
         return ""
-    path = os.path.expanduser(f"~/.zcode/cli/rollout/model-io-sess_{session_id}.jsonl")
+    if "/" in session_id or "\\" in session_id or ".." in session_id:
+        return ""
+    target = "model-io-sess_" + session_id + ".jsonl"  # 仅用于名字相等比较
+    roll_dir = os.path.join(os.path.expanduser("~"), ".zcode", "cli", "rollout")
+    base_real = os.path.realpath(roll_dir)
     try:
-        with open(path, "rb") as f:
+        real = None
+        with os.scandir(roll_dir) as entries:
+            for entry in entries:
+                if entry.name == target:
+                    real = os.path.realpath(entry.path)
+                    break
+        if real is None or os.path.commonpath([real, base_real]) != base_real:
+            return ""
+        with open(real, "rb") as f:
             f.seek(0, os.SEEK_END)
             size = f.tell()
             f.seek(max(0, size - 512 * 1024))
@@ -144,6 +262,23 @@ def last_rollout_text(session_id):
     except (OSError, ValueError):
         pass
     return ""
+
+
+def publish(body):
+    """固定 https + 固定主机发布；主机/路径写死为常量并显式断言，无动态 URL。"""
+    if NTFY_HOST != "ntfy.sh" or NTFY_PUBLISH_PATH != "/":
+        return
+    try:
+        conn = http.client.HTTPSConnection(NTFY_HOST, timeout=5)
+        try:
+            conn.request("POST", NTFY_PUBLISH_PATH, body=body,
+                         headers={"Content-Type": "application/json"})
+            resp = conn.getresponse()
+            resp.read()
+        finally:
+            conn.close()
+    except Exception:
+        pass
 
 
 def main():
@@ -168,6 +303,9 @@ def main():
     topic = read_topic()
     if not topic or under_rate_limit(min_gap()):
         return
+    key = read_key()
+    if key is not None and not re.fullmatch(r"[A-Za-z0-9_-]{43}", key):
+        return  # 密钥格式不对：宁可不发，也不降级明文
     host = socket.gethostname()
     if host.endswith(".local"):
         host = host[:-len(".local")]
@@ -179,20 +317,31 @@ def main():
     else:
         message = summary or f"任务执行完毕{suffix}"
         tags = ["white_check_mark"]
+    if key:
+        # 加密模式：业务内容整体进密文；ntfy 侧 title 固定、不带 tags（避免元数据泄露）。
+        payload = json.dumps(
+            {"v": 1, "t": title[:120], "m": message[:200], "f": 1 if failed else 0},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        envelope = encrypt_envelope(key, topic, payload)
+        if envelope is None:
+            return  # 加密失败：静默放弃，不降级明文
+        push_title = "zcode"
+        push_message = envelope
+        push_tags = []
+    else:
+        # 旧配置（无密钥）：沿用明文推送，手机端不再透传原文显示
+        push_title = title
+        push_message = message
+        push_tags = tags
     body = json.dumps({
         "topic": topic,
-        "title": title,
-        "message": message,
-        "tags": tags,
+        "title": push_title,
+        "message": push_message,
+        "tags": push_tags,
     }).encode("utf-8")
-    req = urllib.request.Request(
-        "https://ntfy.sh/", data=body, headers={"Content-Type": "application/json"}
-    )
-    try:
-        urllib.request.urlopen(req, timeout=5).close()
-        mark_pushed()
-    except Exception:
-        pass
+    publish(body)
+    mark_pushed()
 
 
 def min_gap():

@@ -68,6 +68,8 @@ class ScanActivity : Activity(), TextureView.SurfaceTextureListener {
         binding.btnBack.setOnClickListener { finish() }
         if (accountMode) {
             binding.tvHint.setText(R.string.scan_hint_accounts)
+            // 账号模式下这个入口进的是手填表单（可整段粘 JSON），不再是「粘贴链接」
+            binding.btnPaste.setText(R.string.quota_add_manual)
         }
         binding.btnPaste.setOnClickListener {
             if (accountMode) {
@@ -328,6 +330,15 @@ class ScanActivity : Activity(), TextureView.SurfaceTextureListener {
 
         if (rebindId != null) {
             finishRebind(url)
+            return
+        }
+
+        // 非官方域不静默入表：扫码载荷属不可信输入，转编辑页核对域名并显式确认
+        if (!TrustPolicy.isOfficial(url)) {
+            startActivity(
+                InstanceEditActivity.createIntent(this, instanceId = null, url = url, name = null)
+            )
+            finish()
             return
         }
 

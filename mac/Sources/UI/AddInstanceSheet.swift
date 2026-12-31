@@ -18,6 +18,10 @@ struct AddInstanceSheet: View {
     @State private var invalidTip: String?
     /// 识别成功后不再接受新输入，保证 onSaved 恰好一次（呈现方关 sheet 有细微延迟）
     @State private var settled = false
+    /// 非官方域保存确认（粘贴内容与二维码截图都属不可信输入，与 iOS ScanSheet 同一道闸）
+    @State private var confirmingUnofficial = false
+    @State private var unofficialHost = ""
+    @State private var pendingURL: String?
 
     var body: some View {
         NavigationStack {
@@ -51,10 +55,21 @@ struct AddInstanceSheet: View {
                     Button("关闭") { dismiss() }
                 }
             }
+            .alert("添加非官方域名？", isPresented: $confirmingUnofficial) {
+                Button("仍要添加「\(unofficialHost)」", role: .destructive) {
+                    // 粘贴与截图两个来源共用这一份暂存，确认时不回读输入框
+                    guard let url = pendingURL else { return }
+                    pendingURL = nil
+                    save(url)
+                }
+                Button("取消", role: .cancel) { pendingURL = nil }
+            } message: {
+                Text("「\(unofficialHost)」不是 ZCode 官方域名（\(Urls.officialHost)）。该页面可能仿冒 ZCode 登录页窃取凭据，仅在你确认域名可信时继续。")
+            }
         }
     }
 
-    /// 判定链与去重逻辑照搬 iOS ScanSheet.handlePayload（含 settled 防重入）；
+    /// 判定链照搬 iOS ScanSheet.handlePayload（含 settled 防重入与非官方域确认）；
     /// 仅删掉末尾的 dismiss——mac 版关闭动作归呈现方（契约消费方式）。
     private func handlePayload(_ raw: String) {
         guard !settled else { return }
@@ -63,6 +78,19 @@ struct AddInstanceSheet: View {
             invalidTip = raw.isEmpty ? nil : "二维码/文本里没有 ZCode 远程链接：\(raw.prefix(24))"
             return
         }
+        // 非官方域：不静默入表，先弹确认
+        if !Urls.isOfficial(url) {
+            unofficialHost = Urls.normalizeHost(url) ?? url
+            pendingURL = url
+            confirmingUnofficial = true
+            return
+        }
+        settled = true
+        save(url)
+    }
+
+    /// 确认后落表并回调；确认前不置 settled，用户可以换内容重新识别。
+    private func save(_ url: String) {
         settled = true
         let instance: Instance
         if let existing = store.instance(withURL: url) {

@@ -45,6 +45,8 @@ final class PushListener {
     private nonisolated static func watch(topic: String, instanceID: UUID) async {
         var backoffNs: UInt64 = 2_000_000_000
         while !Task.isCancelled {
+            // 密钥每次重连时从实例表取：编辑页重新生成后无需重启 App 即生效
+            let key = await MainActor.run { InstanceStore.shared.instance(instanceID)?.ntfyKey }
             var comps = URLComponents(string: "https://ntfy.sh/\(topic)/json")
             // since=连接时刻：重连不回放历史消息，睡醒后不补发通知风暴（Android 同策略）
             comps?.queryItems = [URLQueryItem(name: "since", value: String(Int(Date().timeIntervalSince1970)))]
@@ -58,8 +60,14 @@ final class PushListener {
                     throw URLError(.badServerResponse)
                 }
                 for try await line in bytes.lines {
-                    if let event = Ntfy.parse(line: String(line)), event.event == "message" {
-                        await TaskDone.handlePush(instanceID: instanceID, title: event.title, body: event.message)
+                    guard let event = Ntfy.parse(line: String(line)),
+                          event.event == "message", event.topic == topic
+                    else { continue }
+                    // 解密+验签；配置了密钥的实例收到伪造/篡改/明文消息时为 nil → 静默丢弃
+                    if let push = NtfyCrypto.receive(message: event.message,
+                                                     topic: topic,
+                                                     keyBase64Url: key) {
+                        await TaskDone.handlePush(instanceID: instanceID, push: push)
                         backoffNs = 2_000_000_000   // 收到过数据说明链路健康，退避归零
                     }
                 }

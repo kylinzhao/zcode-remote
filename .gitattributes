@@ -1,0 +1,4 @@
+# shell 脚本一律 LF：CRLF 会让 set -e、heredoc 结束符等带上 \r，bash 直接报错。
+# res/raw 下的安装命令模板会被原样打进 APK，在 core.autocrlf=true 的 Windows 检出上构建
+# 就会把 CRLF 带给手机端复制出来的命令，所以这里显式钉死，不依赖各人的 git 配置。
+*.sh text eol=lf

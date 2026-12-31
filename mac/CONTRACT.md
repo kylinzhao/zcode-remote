@@ -35,6 +35,7 @@ struct Instance: Codable, Identifiable, Equatable, Hashable {
     var lastOpenedAt: Date?
     var unreadDone: Bool?
     var ntfyTopic: String?       // 通道二（ntfy 推送）私有主题，nil=未启用；字段名与 Android 对齐（JSON 互通）
+    var ntfyKey: String?         // 通道二端到端加密密钥（base64url 32 字节），nil=旧版明文通道；Android 对齐
 }
 
 final class InstanceStore: ObservableObject {
@@ -55,6 +56,12 @@ enum Urls {
     static func suggestName(_ urlString: String) -> String? // 从 name 参数建议实例名
     static func extractRemoteURL(_ text: String) -> String? // 从任意文本提取远程链接
     static let desktopUserAgent: String                     // macOS Safari 桌面 UA
+    // 域名信任策略（ios/ZCodeRemote/Models.swift 同步）：
+    static let officialHost: String
+    static func normalizeHost(_ urlString: String) -> String?                  // 小写化 + 去结尾点号
+    static func isOfficial(_ urlString: String) -> Bool                        // 官方远程链接
+    static func isAllowedNavigation(_ urlString: String, instanceURL: String) -> Bool
+    static func isAllowedInjection(_ urlString: String, instanceURL: String) -> Bool
 }
 
 extension Array where Element == Instance {
@@ -117,9 +124,10 @@ struct InstanceEditView: View {
     init(existing: Instance?, suggestedURL: String? = nil, onSaved: ((Instance) -> Void)? = nil)
 }
 
-/// 添加实例入口（iOS ScanSheet 的 mac 对应物）：扫码/手动粘贴，识别 → 去重(upsert) → 回调实例 id。
+/// 添加实例入口（iOS ScanSheet 的 mac 对应物）：扫码/手动粘贴，识别 → 非官方域先弹确认
+/// （`Urls.isOfficial` 为 false 时暂存 URL、用户点「仍要添加」才落表；取消不入表）→ 去重(upsert) → 回调实例 id。
 /// 相机不可用（无摄像头/无权限）时退化为纯粘贴表单。
-/// 回调契约（顺序与 iOS ScanSheet.handlePayload 一致，ios/ZCodeRemote/ScanSheet.swift:99-103）：
+/// 回调契约（顺序与 iOS ScanSheet.handlePayload 一致，ios/ZCodeRemote/ScanSheet.swift:94-132）：
 /// 1) upsert 去重（新实例入库或按 URL 命中既有实例）；2) `InstanceStore.shared.markOpened(id)`——
 ///    该副作用决定 lastOpened 排序与第 ④ 节冷启动直达打开谁，mac 版**必须保留**，漏调则
 ///    「添加后重启 App」不再直达该实例，与 iOS 行为分叉且合编不报错；3) 恰好一次 onSaved(id)，
@@ -220,7 +228,8 @@ NavigationStack 让 Router、replaceTop、冷启动直达逻辑零改动）。
   （照抄 ios/ZCodeRemote/RootView.swift:5-22）；
 - 详情目的地：`.navigationDestination(for: UUID.self) { WebScreen(instanceID: $0) }`；
 - 冷启动直达逻辑照搬 iOS（RootView `.task`：`store.instances.lastOpened ?? store.instances.only` →
-  `router.open`；`-ZCODE_AUTOPEN_URL <url>` 启动参数通道保留，CI/调试用）。
+  `router.open`；`-ZCODE_AUTOPEN_URL <url>` 启动参数通道保留，CI/调试用——**仅 Debug 构建生效**：
+  它绕过非官方域保存确认，`build-mac.sh` 不带 `-DDEBUG`，产物里该通道关闭）。
 
 ## ⑤ 桌面形态策略
 

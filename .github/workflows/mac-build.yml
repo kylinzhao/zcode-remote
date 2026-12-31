@@ -11,7 +11,8 @@ jobs:
   build:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      # actions 固定到完整 commit SHA（tag 会被重指，SHA 不会）
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Build (纯 swiftc，无需 Xcode)
         run: bash mac/build-mac.sh
@@ -21,7 +22,7 @@ jobs:
           cd mac/build
           zip -r -y ZCodeRemote-mac.zip ZCodeRemote.app
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: ZCodeRemote-mac

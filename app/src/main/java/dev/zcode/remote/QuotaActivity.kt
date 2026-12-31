@@ -40,6 +40,8 @@ class QuotaActivity : Activity() {
             startActivity(ScanActivity.accountIntent(this))
         }
         binding.btnRefreshAll.setOnClickListener { refreshAll() }
+        // billing 接口的必填参数 X-Device-Mid：进入页面时注入本机设备 ID
+        QuotaClient.deviceMid = DeviceId.get(this)
 
         // 长按卡片弹出菜单（与实例列表的 ⋮ 一致），照顾不知道点 ⋮ 的场景
         binding.list.setOnItemLongClickListener { _, _, position, _ ->
@@ -159,9 +161,13 @@ class QuotaActivity : Activity() {
             }
             if (items.isEmpty() && account.lastError == null) {
                 val loading = TextView(this@QuotaActivity).apply {
+                    // 刷新成功但没有任何套餐/额度：说清楚是账号侧没有，而不是没加载出来
                     text = getString(
-                        if (refreshingMarks.contains(account.id)) R.string.quota_loading
-                        else R.string.quota_no_data
+                        when {
+                            refreshingMarks.contains(account.id) -> R.string.quota_loading
+                            account.lastRefreshAt > 0L -> R.string.quota_no_plan
+                            else -> R.string.quota_no_data
+                        }
                     )
                     setTextAppearance(this@QuotaActivity, android.R.style.TextAppearance_Small)
                     setTextColor(getColor(R.color.on_surface_variant_c))

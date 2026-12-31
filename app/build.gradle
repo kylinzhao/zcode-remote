@@ -3,9 +3,22 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
-// 签名密钥不入库：本机存在 keystore/release.keystore 时用其正式签名，
-// 否则（如新克隆）回退 debug 签名，保证开箱可构建可安装。生成方式见 README。
+// 签名密钥不入库，口令也不入源码：从 local.properties 或环境变量读取，
+// 本机存在 keystore/release.keystore 且口令齐备时用正式签名，
+// 否则（如新克隆）回退 debug 签名，保证开箱可构建可安装。配置方式见 README。
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def ksStorePass = localProps.getProperty('zcode.release.storePassword')
+    ?: System.getenv('ZCODE_RELEASE_STORE_PASSWORD')
+def ksKeyPass = localProps.getProperty('zcode.release.keyPassword')
+    ?: System.getenv('ZCODE_RELEASE_KEY_PASSWORD')
+def ksAlias = localProps.getProperty('zcode.release.keyAlias')
+    ?: System.getenv('ZCODE_RELEASE_KEY_ALIAS') ?: 'zcode-remote'
 def keystoreExists = rootProject.file('keystore/release.keystore').exists()
+def releaseSigningReady = keystoreExists && ksStorePass != null && ksKeyPass != null
 
 android {
     namespace 'dev.zcode.remote'
@@ -21,11 +34,11 @@ android {
 
     signingConfigs {
         release {
-            if (keystoreExists) {
+            if (releaseSigningReady) {
                 storeFile rootProject.file('keystore/release.keystore')
-                storePassword "zcode-remote-2026"
-                keyAlias "zcode-remote"
-                keyPassword "zcode-remote-2026"
+                storePassword ksStorePass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
             }
         }
     }
@@ -33,10 +46,10 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig keystoreExists ? signingConfigs.release : signingConfigs.debug
+            signingConfig releaseSigningReady ? signingConfigs.release : signingConfigs.debug
         }
         debug {
-            signingConfig keystoreExists ? signingConfigs.release : signingConfigs.debug
+            signingConfig releaseSigningReady ? signingConfigs.release : signingConfigs.debug
         }
     }
 

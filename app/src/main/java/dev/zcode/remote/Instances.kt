@@ -6,6 +6,8 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
+import java.net.URLDecoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -19,34 +21,64 @@ data class Instance(
     var lastOpenedAt: Long,
     var unreadDone: Boolean = false,
     var ntfyTopic: String? = null,
+    /** 通道二端到端加密密钥（base64url 32 字节）；与 topic 相互独立——topic 只做路由。 */
+    var ntfyKey: String? = null,
 )
 
 object InstanceStore {
     private const val PREFS = "instances"
-    private const val KEY = "list"
+    /** 当前格式：SecurePrefs 加密信封。 */
+    private const val KEY_ENC = "list_enc"
+    /** 旧版明文 JSON（迁移后删除）。 */
+    private const val KEY_LEGACY = "list"
 
     fun load(context: Context): MutableList<Instance> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-            ?: return mutableListOf()
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                Instance(
-                    id = o.getString("id"),
-                    name = o.getString("name"),
-                    url = o.getString("url"),
-                    keepScreenOn = o.optBoolean("keepScreenOn", false),
-                    createdAt = o.optLong("createdAt", 0L),
-                    lastOpenedAt = o.optLong("lastOpenedAt", 0L),
-                    unreadDone = o.optBoolean("unreadDone", false),
-                    ntfyTopic = o.optString("ntfyTopic").takeIf { it.isNotEmpty() },
-                )
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.getString(KEY_ENC, null)?.let { envelope ->
+            // 信封解密失败（换机恢复后 Keystore 无此密钥等）：按空表处理，等待 save 重写
+            val raw = SecurePrefs.decrypt(envelope) ?: return mutableListOf()
+            return parse(raw)
+        }
+        // 旧版明文一次性迁移：解析 → 加密重写 → 删除明文。加密失败（Keystore 异常）时
+        // 保留原状不删——那是升级前的现状，不因加固而丢数据；save 路径是彻底的失败即关闭。
+        val legacy = prefs.getString(KEY_LEGACY, null) ?: return mutableListOf()
+        val list = parse(legacy)
+        if (list.isNotEmpty()) {
+            SecurePrefs.encrypt(serialize(list))?.let { enc ->
+                prefs.edit().putString(KEY_ENC, enc).remove(KEY_LEGACY).apply()
             }
-        }.getOrDefault(emptyList()).toMutableList()
+        } else {
+            prefs.edit().remove(KEY_LEGACY).apply()
+        }
+        return list
     }
 
     fun save(context: Context, list: List<Instance>) {
+        // 加密失败不落盘：绝不回退明文写入
+        val enc = SecurePrefs.encrypt(serialize(list)) ?: return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_ENC, enc).remove(KEY_LEGACY).apply()
+    }
+
+    private fun parse(raw: String): MutableList<Instance> = runCatching {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Instance(
+                id = o.getString("id"),
+                name = o.getString("name"),
+                url = o.getString("url"),
+                keepScreenOn = o.optBoolean("keepScreenOn", false),
+                createdAt = o.optLong("createdAt", 0L),
+                lastOpenedAt = o.optLong("lastOpenedAt", 0L),
+                unreadDone = o.optBoolean("unreadDone", false),
+                ntfyTopic = o.optString("ntfyTopic").takeIf { it.isNotEmpty() },
+                ntfyKey = o.optString("ntfyKey").takeIf { it.isNotEmpty() },
+            )
+        }
+    }.getOrDefault(emptyList()).toMutableList()
+
+    private fun serialize(list: List<Instance>): String {
         val arr = JSONArray()
         list.forEach { i ->
             arr.put(
@@ -59,10 +91,10 @@ object InstanceStore {
                     .put("lastOpenedAt", i.lastOpenedAt)
                     .put("unreadDone", i.unreadDone)
                     .also { if (i.ntfyTopic != null) it.put("ntfyTopic", i.ntfyTopic) }
+                    .also { if (i.ntfyKey != null) it.put("ntfyKey", i.ntfyKey) }
             )
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY, arr.toString()).apply()
+        return arr.toString()
     }
 
     fun upsert(context: Context, instance: Instance) {
@@ -107,6 +139,21 @@ object InstanceStore {
 /** 实例隔离 Profile 名（WebView MULTI_PROFILE）：仅字母数字，规避内核对名字字符集的校验。 */
 fun webViewProfileName(instanceId: String) = "inst" + instanceId.replace("-", "")
 
+/** 官方桌面端 v4 二维码参数（web-remote-control v2）：sid=设备会话，mid=设备 id，name=设备名。 */
+data class QrParams(
+    val sid: String?,
+    val mid: String?,
+    val name: String?,
+    val appVersion: String?,
+    /** 旧版凭据格式（带 hash/t 参数）：官方 v4 会判定过期拒绝，仅提示不阻断。 */
+    val legacyCredential: Boolean,
+    /**
+     * 旧版路径形态：v4 入口只有 /remote/v4（桌面端按 <origin>/remote/v4 拼接），其余带子路径的
+     * /remote/<段>（如 /remote/<id>、/remote/v3）线上已 404（2026-12 实测）。仅提示不阻断。
+     */
+    val legacyPath: Boolean,
+)
+
 object Urls {
     private val trailingJunk = Regex("[\\s\"'<>),.;。」』）】]+")
     /** 清洗粘贴内容：去空白/控制字符/首尾杂字符，仅接受 https，返回规范化的完整 URL 或 null。 */
@@ -118,6 +165,40 @@ object Urls {
         if (host.isBlank()) return null
         return s
     }
+
+    /**
+     * 解析官方桌面端二维码/链接参数（与上游 buildWebRemoteControlExternalQrUrl 对齐）：
+     * v4 链接 = https://zcode.z.ai/remote/v4?sid/mid/name/app_version（路径来自桌面端的
+     * baseUrl）；带 hash 或 t 参数属旧版凭据格式，v4 手机页会判定过期拒绝；带子路径的
+     * /remote/<段> 属旧版入口，线上已 404——App 都只提示，不阻断（留给官方页面自己处理）。
+     * 解析用 java.net.URI（纯 JDK）：Android 全支持，且 JVM 单测跑的是真实现。
+     */
+    fun parseQrParams(url: String): QrParams? = runCatching {
+        val u = URI(url.trim())
+        if (!u.scheme.equals("https", true)) return null
+        // 路径判定要在「无 query」的提前返回之前算：最常见的旧链接 /remote/<id> 根本没有 query
+        val path = u.rawPath.orEmpty().trimEnd('/')
+        val legacyPath = path.startsWith("/remote/") && path != "/remote/v4"
+        val pairs = u.rawQuery?.split("&")
+            ?.mapNotNull { part ->
+                val kv = part.split("=", limit = 2)
+                when (kv.size) {
+                    2 -> kv[0] to URLDecoder.decode(kv[1], "UTF-8")
+                    else -> null
+                }
+            }
+            ?: return QrParams(null, null, null, null, legacyCredential = false, legacyPath = legacyPath)
+        fun param(key: String): String? =
+            pairs.firstOrNull { it.first == key }?.second?.trim()?.takeIf { it.isNotEmpty() }
+        QrParams(
+            sid = param("sid"),
+            mid = param("mid"),
+            name = param("name"),
+            appVersion = param("app_version"),
+            legacyCredential = pairs.any { it.first == "hash" || it.first == "t" },
+            legacyPath = legacyPath,
+        )
+    }.getOrNull()
 
     /** 从远程链接的 name 参数建议实例名（去掉 .local 后缀）。 */
     fun suggestName(url: String): String? {
